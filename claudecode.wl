@@ -51930,7 +51930,28 @@ iCodexTomlPath[___] := "";
      "NetworkEnabled"     default False
      "WindowsSandbox"     Automatic (Windows: $ChatgptCodexWindowsSandbox,
                           else none) | backend string | None
+     "WebSearch"          Automatic ("disabled" while NetworkEnabled is
+                          False, else the CLI default) | mode string
+                          ("disabled" / "cached" / "live") | None
+     "DisabledFeatures"   Automatic ($iCodexOfflineDisabledFeatures while
+                          NetworkEnabled is False, else {}) | list of
+                          feature names written as false under [features]
 *)
+(* 2026-11-20: Codex のウェブ検索 (web_search) と apps (codex_apps の MCP:
+   search_service・github・sites・chatgpt_space・plugin_management など) は
+   CLI の外側 (OpenAI の側・CLI 本体) で動くので、[permissions.*.network]
+   enabled = false (手元のサンドボックスの通信遮断) では止まらない。
+   07-18・08-03 の実行記録には network_access:false のまま検索と open_page を
+   した跡があり、11-20 の試行 (CLI 0.167.0) では web_search = "disabled" だけ
+   だとモデルが mcp__codex_apps__search_service_web_run で検索し直した。
+   通信を切る実行では、検索と外へ届く機能を道具ごと外す。
+   試行の結果 (0.167.0): 外す前は 197 個 (github 89・chatgpt_space 42・sites 25・
+   plugin 6・web__run・search_service など)、外した後は apply_patch・exec_command
+   など 12 個で、今日の見出しを頼んでも取れなかった。image_generation も不要なので外す。 *)
+$iCodexOfflineDisabledFeatures = {
+  "apps", "plugins", "remote_plugin",
+  "browser_use", "browser_use_external", "in_app_browser", "computer_use",
+  "image_generation"};
 (* 2026-10-02: Windows のサンドボックス方式。Codex CLI 0.153 以降、非昇格
    (unelevated) は読取制限を強制できず、昇格 (elevated) は :root 読取を前提に
    するため、":minimal" 読取の nbaccess-codex プロファイルは拒否される。
@@ -51944,7 +51965,7 @@ iCodexWindowsSandboxMode[] :=
 
 iCodexPermissionConfigText[spec_Association] :=
   Module[{profile, policy, model, roots, depth, docMax, netEnabled,
-          rootsClean, denyFor, sens, lines, winSandbox},
+          rootsClean, denyFor, sens, lines, winSandbox, webSearch, offFeatures},
     winSandbox  = Replace[Lookup[spec, "WindowsSandbox", Automatic],
       Automatic :> iCodexWindowsSandboxMode[]];
     profile     = Lookup[spec, "ProfileName", "nbaccess-codex"];
@@ -51954,6 +51975,13 @@ iCodexPermissionConfigText[spec_Association] :=
     depth       = Lookup[spec, "GlobScanMaxDepth", 6];
     docMax      = Lookup[spec, "ProjectDocMaxBytes", 65536];
     netEnabled  = TrueQ @ Lookup[spec, "NetworkEnabled", False];
+    webSearch   = Replace[Lookup[spec, "WebSearch", Automatic],
+      Automatic :> If[netEnabled, None, "disabled"]];
+    offFeatures = Replace[Lookup[spec, "DisabledFeatures", Automatic],
+      Automatic :> If[netEnabled, {}, $iCodexOfflineDisabledFeatures]];
+    offFeatures = DeleteDuplicates @ Select[
+      If[ListQ[offFeatures], offFeatures, {}],
+      StringQ[#] && StringMatchQ[#, RegularExpression["[A-Za-z0-9_.]+"]] &];
     sens        = {"*.env", "*secret*", "*credential*", "*token*"};
     rootsClean  = DeleteDuplicates @ Select[
       iCodexTomlPath /@ Select[If[ListQ[roots], roots, {}], StringQ],
@@ -51966,8 +51994,12 @@ iCodexPermissionConfigText[spec_Association] :=
        "project_doc_max_bytes = " <> ToString[docMax],
        "approval_policy = \"" <> policy <> "\""},
       If[StringQ[model], {"model = \"" <> model <> "\""}, {}],
+      If[StringQ[webSearch] && StringLength[webSearch] > 0,
+        {"web_search = \"" <> webSearch <> "\""}, {}],
       If[StringQ[winSandbox],
         {"", "[windows]", "sandbox = \"" <> winSandbox <> "\""}, {}],
+      If[offFeatures === {}, {},
+        Join[{"", "[features]"}, (# <> " = false") & /@ offFeatures]],
       {"",
        "[permissions." <> profile <> ".filesystem]",
        "\":minimal\" = \"read\"",
