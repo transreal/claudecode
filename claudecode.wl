@@ -2642,7 +2642,8 @@ ClaudeRegisterPollingTick::usage =
   "$iSharedPollingTask \:304c\:672a\:8d77\:52d5\:306a\:3089\:81ea\:52d5\:3067\:8d77\:52d5\:3059\:308b\:3002\n\n" <>
   "Options:\n" <>
   "  \"Phase\"  -> \"external\"   (debug \:30e9\:30d9\:30eb)\n" <>
-  "  \"Caller\" -> \"External\"   (caller \:8b58\:5225\:5b50)\n\n" <>
+  "  \"Caller\" -> \"External\"   (caller \:8b58\:5225\:5b50)\n" <>
+  "  \"DueFn\"  -> None       (RunInline \:306e\:51e6\:7406\:3067\:3001\:3053\:306e\:56de\:306b\:4ed5\:4e8b\:304c\:3042\:308b\:304b\:3092\:30ab\:30fc\:30cd\:30eb\:3060\:3051\:3067\:8fd4\:3059\:95a2\:6570\:3002False \:306e\:56de\:306f FE \:306b\:554f\:3044\:5408\:308f\:305b\:305a tickFn \:3082\:547c\:3070\:306a\:3044)\n\n" <>
   "\:623b\:308a\:5024: <|\"Status\" -> \"Registered\", \"Key\" -> key|>";
 
 ClaudeUnregisterPollingTick::usage =
@@ -7328,7 +7329,10 @@ Options[ClaudeRegisterPollingTick] = {
   "Caller"       -> "External",
   "Priority"     -> 0,
   "Suppressible" -> False,
-  "RunInline"    -> False
+  "RunInline"    -> False,
+  (* 2026-11-28: カーネルの中だけで「この回に仕事があるか」を返す関数 (FE に触らない)。
+     False の回は RunInline の FE probe も tickFn も回さない。None は毎回回す (今までどおり) *)
+  "DueFn"        -> None
 };
 
 ClaudeRegisterPollingTick[key_String, tickFn_, opts:OptionsPattern[]] :=
@@ -7341,6 +7345,7 @@ ClaudeRegisterPollingTick[key_String, tickFn_, opts:OptionsPattern[]] :=
       "priority"     -> OptionValue["Priority"],
       "suppressible" -> TrueQ[OptionValue["Suppressible"]],
       "runInline"    -> TrueQ[OptionValue["RunInline"]],
+      "dueFn"        -> OptionValue["DueFn"],
       "registeredAt" -> AbsoluteTime[]
     |>;
     <|"Status" -> "Registered", "Key" -> key|>
@@ -7595,6 +7600,36 @@ iClaudeTickFEBusyNote[k_String] := Module[{c},
     iClaudeDiagEmit["FEBusyDeferred",
       <|"HandlerKey" -> k, "Count" -> c|>, "info"]]];
 
+(* 2026-11-28: 仕事のある回だけ FE に問い合わせる。
+   strixhalo128 15:06 の FE フリーズ: 所有者が Downloads のノートを「ファイル > 開く」で開いた直後、
+   上の probe (CurrentValue[$FrontEnd, "MachineID"]) と FE の同期の頼みが待ち合った (FE・カーネルとも
+   CPU 0、freeze log は次の回の probe の前で途切れた)。probe は RunInline の処理ごとに送っていた
+   (3 秒ごとに 3 回 = 毎秒 1 回の FE 往復) が、3 つの処理 (autotrigger 60 秒・webguard 10 秒・
+   diagnostics 60 秒) は中で間引いていて、ほとんどの回は FE に触らずに戻る。probe そのものが待ち合いの
+   機会になる。ボタンの hold (iClaudeHoldFE) はメニューでノートを開く・窓を描く、を守れない。
+   1. 登録の "DueFn" が False を返した処理は、この回は probe も tickFn も回さない。
+      DueFn は FE に触らない。無い・失敗した・時間切れ・False 以外のときは今までどおり回す
+      (仕事を取りこぼさない側に倒す)。
+   2. probe の結果は同じ回の中で $iClaudeTickProbeReuseSeconds だけ使い回す
+      (期限の来た処理が複数あっても往復は 1 回。FE busy の判定も使い回して 0.5 秒待ちを重ねない)。 *)
+If[! NumericQ[$iClaudeTickDueTimeLimit], $iClaudeTickDueTimeLimit = 2];
+If[! NumericQ[$iClaudeTickProbeReuseSeconds], $iClaudeTickProbeReuseSeconds = 1.0];
+iClaudeTickDueQ[entry_Association] :=
+  With[{f = Lookup[entry, "dueFn", None]},
+    If[f === None, True,
+      ! (Quiet @ Check[TimeConstrained[f[], $iClaudeTickDueTimeLimit, True], True] === False)]];
+iClaudeTickDueQ[_] := True;
+
+(* cache は呼び出し側の Module 局所 ({結果, 時刻} か None) *)
+SetAttributes[iClaudeTickProbeOnce, HoldFirst];
+iClaudeTickProbeOnce[cache_] :=
+  If[ListQ[cache] && Length[cache] === 2 && NumericQ[cache[[2]]] &&
+      AbsoluteTime[] - cache[[2]] < $iClaudeTickProbeReuseSeconds,
+    cache[[1]],
+    With[{r = TrueQ[iClaudeFEResponsiveQ[]]},
+      cache = {r, AbsoluteTime[]};
+      r]];
+
 (* BreakPtr retrofit: 既存の共有タスクは reload 後も古い held 式
    iSharedPollingTick[] を呼び続けるため、レガシー印は関数定義側で包む
    (CreateScheduledTask 側の Block だけでは再作成まで反映されない) *)
@@ -7604,7 +7639,7 @@ iSharedPollingTick[] :=
     $iSharedPollingLastTickAt = AbsoluteTime[];
     Block[{$iClaudeInLegacyTask = True}, iSharedPollingTickCore[]]];
 iSharedPollingTickCore[] := Module[{keys, tickFn, entry, suppressible,
-                                highPrio, sortedKeys, nbList, held},
+                                highPrio, sortedKeys, nbList, held, feProbe = None},
   (* 他パッケージのボタン処理中は FE probe も handler も回さない (iClaudeFEHeldExternallyQ)。
      ジョブの実体はディスク側で進むので、ボタンが終わった次の周回で回収される *)
   held = iClaudeFEHeldExternallyQ[];
@@ -7655,9 +7690,15 @@ iSharedPollingTickCore[] := Module[{keys, tickFn, entry, suppressible,
           If[TrueQ[Lookup[entry, "runInline", False]],
             (* hardening P1-5+P0-7a (2026-07-08): FE probe gate + 個別 timeout。
                FE が塞がっていれば延期 (デッドロック 3 実例の恒久対策)、
-               実行時は TimeConstrained で hang を tick 全体から隔離。 *)
-            If[! iClaudeFEResponsiveQ[],
-              iClaudeTickFEBusyNote[k],
+               実行時は TimeConstrained で hang を tick 全体から隔離。
+               2026-11-28: 仕事の無い回 (DueFn が False) は probe も送らない。probe は回の中で 1 回
+               (iClaudeTickDueQ / iClaudeTickProbeOnce の注) *)
+            Which[
+              ! iClaudeTickDueQ[entry],
+                Null,
+              ! iClaudeTickProbeOnce[feProbe],
+                iClaudeTickFEBusyNote[k],
+              True,
               (iClaudeFreezeLog["tick-inline-start", k];
                Module[{tr},
                  tr = Quiet @ Check[

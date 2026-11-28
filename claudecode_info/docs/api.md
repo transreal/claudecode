@@ -1426,9 +1426,9 @@ ClaudeEval の文字列タスクを、旧来の自然言語ディスパッチよ
 ## ポーリング・スケジューリング
 
 ### ClaudeRegisterPollingTick[key, tickFn, opts]
-$iSharedPollingTask の各 tick で呼ばれる tickFn を key で登録する。共有ポーリングタスクが未起動なら自動起動する。tickFn の評価中はプリエンプティブなタスクとして扱われ、その中から呼んだ ClaudeQuerySync は進捗表示などの FE 往復を省く (2026-11-06)。
+$iSharedPollingTask の各 tick で呼ばれる tickFn を key で登録する。共有ポーリングタスクが未起動なら自動起動する。tickFn の評価中はプリエンプティブなタスクとして扱われ、その中から呼んだ ClaudeQuerySync は進捗表示などの FE 往復を省く (2026-11-06)。"RunInline" -> True の処理は、FE が応答可能かを確認してから実行し、塞がっていれば延期する。確認は仕事のある処理がある回だけ行い、結果は同じ回の中で使い回す (2026-11-28)。
 → Association (<|"Status"->"Registered", "Key"->key|>)
-Options: "Phase" -> "external" (デバッグラベル), "Caller" -> "External" (呼び出し元識別子), "Priority" -> 0, "Suppressible" -> False (True で ClaudeBeginHighPriority 中はスキップされる), "RunInline" -> False
+Options: "Phase" -> "external" (デバッグラベル), "Caller" -> "External" (呼び出し元識別子), "Priority" -> 0, "Suppressible" -> False (True で ClaudeBeginHighPriority 中はスキップされる), "RunInline" -> False, "DueFn" -> None (RunInline の処理で、この回に仕事があるかをカーネルだけで返す引数なしの関数。FE に触れてはならない。False を返した回は FE に問い合わせず tickFn も呼ばない。None・失敗・時間切れ (既定 2 秒)・False 以外の戻り値では毎回どおり実行する)
 
 ### ClaudeUnregisterPollingTick[key]
 登録済みの polling tick entry を解除する。全 entry が消えると次の tick で task が自動停止する。
