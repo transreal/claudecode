@@ -223,7 +223,7 @@ Quiet[Scan[
    "ClaudeBuildRuntimeAdapter","ClaudeStartRuntime","ClaudeEvalViaRuntime",
    (* Phase Q-2b \:79fb\:7ba1: ClaudeBuildTransactionAdapter, ClaudeUpdatePackageViaRuntime
       \:306f ClaudePackageManager.wl \:3078\:5b8c\:5168\:79fb\:7ba1 (alias \:7d4c\:7531\:3067\:3082\:5f15\:304d\:7d9a\:304d\:547c\:3073\:51fa\:3057\:53ef) *)
-   "ClaudeApproveProposal","ClaudeRuntimeDecide",
+   "ClaudeApproveProposal","ClaudeRuntimeDecide","ClaudeRuntimeRunPending",
    "ClaudeRuntimeSnapshot","ClaudeRuntimeRestore","ClaudeRuntimeListSnapshots",
    "ClaudeRegisterDAGRuntime",
    "$ClaudeRoutingProviders",
@@ -1963,6 +1963,11 @@ ClaudeRuntimeDecide::usage =
   "ノートブックの承認セルのボタンと同じ処理 (承認/拒否/タイムアウト延長 + 結果セル表示 + Job 終了) をダイアログ無しで行う。\n" <>
   "decision: \"Approve\" | \"Deny\" | {\"ApproveTimeout\", seconds | Infinity} | \"Cancel\" (実行中の runtime を止める)。\n" <>
   "戻り値: \"Approved\" | \"Denied\" | \"Cancelled\" | \"NotAwaiting\" | \"NotFound\"。ResoniteRealtime のタブレット等、ノートブック外の UI が使う。";
+ClaudeRuntimeRunPending::usage =
+  "ClaudeRuntimeRunPending[runtimeId] は、ClaudeEval が「メインの評価で実行する」として待たせている式 (暗号化したデータを読みそうな式) を、今の評価で実行する。\n" <>
+  "ClaudeEval がノートブックに書いて自動で評価する (始まらないときは、そのセルを Shift+Enter)。セルの評価の中なので、暗号化したデータは読む時点で解錠 (窓 → PIN + タッチ) を尋ねる。\n" <>
+  "承認の代わりにはならない: 承認が要る式 (承認 UI の出ている runtime) は実行しない。\n" <>
+  "戻り値: Null (実行した) | Missing[\"NotPending\" | \"NeedsApproval\" | \"NoRuntime\", runtimeId] | $Aborted (評価の中止)。";
 $ClaudeRoutingProviders::usage =
   "$ClaudeRoutingProviders \:306f RouteAdvice \:306b\:57fa\:3065\:304f provider \:9078\:629e\:30de\:30c3\:30d7\:3002\n" <>
   "\:5f62\:5f0f: <|\"CloudLLM\" -> Automatic, \"PrivateLLM\" -> model, \"LocalOnly\" -> model|>\n" <>
@@ -2643,7 +2648,8 @@ ClaudeRegisterPollingTick::usage =
   "Options:\n" <>
   "  \"Phase\"  -> \"external\"   (debug \:30e9\:30d9\:30eb)\n" <>
   "  \"Caller\" -> \"External\"   (caller \:8b58\:5225\:5b50)\n" <>
-  "  \"DueFn\"  -> None       (RunInline \:306e\:51e6\:7406\:3067\:3001\:3053\:306e\:56de\:306b\:4ed5\:4e8b\:304c\:3042\:308b\:304b\:3092\:30ab\:30fc\:30cd\:30eb\:3060\:3051\:3067\:8fd4\:3059\:95a2\:6570\:3002False \:306e\:56de\:306f FE \:306b\:554f\:3044\:5408\:308f\:305b\:305a tickFn \:3082\:547c\:3070\:306a\:3044)\n\n" <>
+  "  \"DueFn\"  -> None       (\:3053\:306e\:56de\:306b\:4ed5\:4e8b\:304c\:3042\:308b\:304b\:3092\:30ab\:30fc\:30cd\:30eb\:3060\:3051\:3067\:8fd4\:3059\:95a2\:6570\:3002False \:306e\:56de\:306f FE \:306b\:554f\:3044\:5408\:308f\:305b\:305a tickFn \:3082\:547c\:3070\:306a\:3044\:3002RunInline \:3067\:306a\:3044\:51e6\:7406\:306b\:3082\:52b9\:304f)\n" <>
+  "  \"UsesFE\" -> True       (False: tickFn \:306f FE \:306b\:89e6\:3089\:306a\:3044\:3002tick \:30a4\:30f3\:30b9\:30bf\:30f3\:30b9\:306f FE probe \:3092\:9001\:3089\:305a\:306b\:56de\:3059)\n\n" <>
   "\:623b\:308a\:5024: <|\"Status\" -> \"Registered\", \"Key\" -> key|>";
 
 ClaudeUnregisterPollingTick::usage =
@@ -6051,6 +6057,28 @@ If[!NumericQ[$ClaudeTickInFlightStaleSeconds],
 If[!ValueQ[ClaudeCode`$ClaudeRuntimeMaxSyncExecutionSeconds],
   ClaudeCode`$ClaudeRuntimeMaxSyncExecutionSeconds = 600];
 
+(* 2026-12-04 (result2.nb): 承認された提案は、承認ボタンの本体 (Method -> "Queued" = メインの評価) で実行する。
+   従来は承認後の実行を ScheduledTask に回していた。割り込みの評価では SourceVault_atrest の段 1
+   (成績・名簿・提出物) が解錠を尋ねられず、承認しても成績が読めなかった。
+   メインの評価なら、読む時点で窓 → PIN + タッチを尋ねる (鍵はその実行の中だけ)。
+   従来の動きに戻す: ClaudeCode`$ClaudeRuntimeApproveOnMainLink = False *)
+If[!ValueQ[ClaudeCode`$ClaudeRuntimeApproveOnMainLink],
+  ClaudeCode`$ClaudeRuntimeApproveOnMainLink = True];
+(* 解錠の操作 (窓を読む・PIN・タッチ) を待つ時間は、提案コードの時間制限 (TimeConstrained) の中で進む。
+   尋ねられる評価で実行するときは、この秒数を時間制限に足す。0 で足さない。 *)
+If[!NumericQ[ClaudeCode`$ClaudeRuntimeAtRestAskAllowanceSeconds],
+  ClaudeCode`$ClaudeRuntimeAtRestAskAllowanceSeconds = 120];
+(* 2026-12-05 (result3.nb): 承認の要らない式 (SourceVault* の頭など) は tick (割り込みの評価) の中で実行するので、
+   暗号化したデータ (段 1: 成績・名簿・提出物) の解錠を尋ねられず、「案内 + Input セル」になっていた。
+   機密を生むヘッド (NBAccess の表、レベルが $ClaudeRuntimeAtRestMainLinkLevel 以上) を使う式は、
+   tick で実行せず、ノートブックに書いた 1 行のセル (ClaudeRuntimeRunPending[runtimeId]) を自動で評価して、
+   メインの評価で実行する。そこでは atrest が読む時点で窓 → PIN + タッチを尋ねる (鍵はその実行の中だけ)。
+   tick の中では、これまでどおり尋ねない。従来の動きに戻す: ClaudeCode`$ClaudeRuntimeAtRestOnMainLink = False *)
+If[!ValueQ[ClaudeCode`$ClaudeRuntimeAtRestOnMainLink],
+  ClaudeCode`$ClaudeRuntimeAtRestOnMainLink = True];
+If[!NumericQ[ClaudeCode`$ClaudeRuntimeAtRestMainLinkLevel],
+  ClaudeCode`$ClaudeRuntimeAtRestMainLinkLevel = 0.95];
+
 (* 2026-06-10 (freeze fix): WindowStatusArea 更新の安全ラッパ。
    共有 polling tick / 非同期 tick 内のステータス表示は、FrontEnd が
    他処理 (セル描画・別ジョブの NotebookWrite 等) で占有されていると
@@ -6547,11 +6575,19 @@ iClaudeSupervisorReapTick[] :=
       Null],
     Null];
 
+(* 2026-12-08: 本体は 300 秒ごとにしか働かない (上の先頭の早期リターン) ので、同じ条件を DueFn にして
+   残りの回はインスタンスを起こさない。本体はファイルとプロセスだけを見るので FE probe も要らない
+   ("UsesFE" -> False)。12-08 12:46 の FE フリーズでは、このインスタンスが 3 秒ごとに FE probe を送っていた *)
+iClaudeSupervisorReapDueQ[] :=
+  ! NumericQ[$iClaudeLastSupervisorReap] || AbsoluteTime[] - $iClaudeLastSupervisorReap >= 300;
+
 iClaudeEnsureSupervisorReapPoll[] :=
   If[Length[DownValues[ClaudeRegisterPollingTick]] > 0,
     Quiet @ Check[
       ClaudeRegisterPollingTick["process-supervisor-reap",
-        Function[Null, iClaudeSupervisorReapTick[]]], Null]];
+        Function[Null, iClaudeSupervisorReapTick[]],
+        "DueFn" -> Function[Null, iClaudeSupervisorReapDueQ[]],
+        "UsesFE" -> False], Null]];
 
 (* 2026-06-12 (freeze fix 2): 並行 LLM ジョブ数の上限。
    多重 ClaudeEval / ClaudeUpdateDocumentation で CLI プロセスと tick 負荷が
@@ -6583,10 +6619,13 @@ iClaudeActiveLLMJobCount[] :=
 iClaudeInPreemptiveTaskQ[] :=
   TrueQ[$iClaudeInLegacyTask] || TrueQ[$iClaudeInTickInstance];
 
-iClaudeScheduleTickInstance[kk_String, fn_] :=
+(* 2026-12-08: usesFE = False (登録の "UsesFE" -> False) の処理は FE に触らないので、
+   ボタンの hold も FE probe も見ずに回す (probe が待ち合いの機会になるのを避ける) *)
+iClaudeScheduleTickInstance[kk_String, fn_] := iClaudeScheduleTickInstance[kk, fn, True];
+iClaudeScheduleTickInstance[kk_String, fn_, usesFE_] :=
   iScheduleAtAsync[
     Module[{t0 = AbsoluteTime[]},
-      If[iClaudeFEHeldExternallyQ[] || ! iClaudeFEResponsiveQ[],
+      If[! (usesFE === False) && (iClaudeFEHeldExternallyQ[] || ! iClaudeFEResponsiveQ[]),
         iClaudeFreezeLog["tick-defer-febusy", kk];
         If[AssociationQ[$claudeProgress] && KeyExistsQ[$claudeProgress, kk] &&
            AssociationQ[$claudeProgress[kk]],
@@ -7331,8 +7370,12 @@ Options[ClaudeRegisterPollingTick] = {
   "Suppressible" -> False,
   "RunInline"    -> False,
   (* 2026-11-28: カーネルの中だけで「この回に仕事があるか」を返す関数 (FE に触らない)。
-     False の回は RunInline の FE probe も tickFn も回さない。None は毎回回す (今までどおり) *)
-  "DueFn"        -> None
+     False の回は RunInline の FE probe も tickFn も回さない。None は毎回回す (今までどおり)。
+     2026-12-08: RunInline でない処理 (tick インスタンス) にも効く。False の回はインスタンスを起こさない *)
+  "DueFn"        -> None,
+  (* 2026-12-08: tickFn が FE に触るか。False なら tick インスタンスは FE probe を送らずに回す
+     (ファイルとプロセスだけを見る処理。probe そのものが FE との待ち合いの機会になる) *)
+  "UsesFE"       -> True
 };
 
 ClaudeRegisterPollingTick[key_String, tickFn_, opts:OptionsPattern[]] :=
@@ -7346,6 +7389,7 @@ ClaudeRegisterPollingTick[key_String, tickFn_, opts:OptionsPattern[]] :=
       "suppressible" -> TrueQ[OptionValue["Suppressible"]],
       "runInline"    -> TrueQ[OptionValue["RunInline"]],
       "dueFn"        -> OptionValue["DueFn"],
+      "usesFE"       -> ! (OptionValue["UsesFE"] === False),
       "registeredAt" -> AbsoluteTime[]
     |>;
     <|"Status" -> "Registered", "Key" -> key|>
@@ -7745,12 +7789,19 @@ iSharedPollingTickCore[] := Module[{keys, tickFn, entry, suppressible,
                    If[AssociationQ[$claudeProgress[k]],
                      $claudeProgress[k]["tickStaleCount"] = staleC;
                      $claudeProgress[k]["tickInFlightAt"] = AbsoluteTime[]];
-                   iClaudeScheduleTickInstance[k, tickFn]]),
+                   iClaudeScheduleTickInstance[k, tickFn, Lookup[entry, "usesFE", True]]]),
+                (* 2026-12-08: 仕事の無い回 (DueFn が False) はインスタンスを起こさない。
+                   12-08 12:46 strixhalo128 の FE フリーズ: ドキュメント更新の間、docext-poll と
+                   process-supervisor-reap のインスタンスが 3 秒ごとに FE probe を送り (毎分 40 回)、
+                   2 本目の更新を始めた 6 秒後に probe が FE と待ち合った (freeze log は次の回の
+                   tick-start の前で途切れた)。11-28 の DueFn は RunInline の処理にしか効いていなかった *)
+                ! iClaudeTickDueQ[entry],
+                Null,
                 (* 通常: マーカーを付けてインスタンスを起動 *)
                 True,
                 (If[AssociationQ[$claudeProgress[k]],
                    $claudeProgress[k]["tickInFlightAt"] = AbsoluteTime[]];
-                 iClaudeScheduleTickInstance[k, tickFn])
+                 iClaudeScheduleTickInstance[k, tickFn, Lookup[entry, "usesFE", True]])
               ]]]]]],
     {k, sortedKeys}]];
 
@@ -23186,6 +23237,30 @@ iClaudeEvalNaturalAct[action_String, task_String, optsList_List] :=
     ]
   ];
 
+(* 2026-12-02: the first matching entry of the pattern table, or None. A word
+   match alone is not enough: a mail search that said "\:4e88\:5b9a\:3055\:308c\:3066\:3044\:308b" was answered
+   with the agenda, "\:65b0\:7740\:30e1\:30fc\:30eb\:306e\:901a\:77e5\:3092\:6b62\:3081\:308b\:65b9\:6cd5" fetched mail, and "\:3053\:306e\:8ad6\:6587\:306e
+   \:6982\:8981\:3092\:66f4\:65b0\:3057\:305f\:306e\:3067" regenerated every notebook summary. The prompt must be that
+   request. The test is SourceVault's (weak call, rule 11); without it, or on a
+   non-boolean answer, the word match decides as before. *)
+$iClaudeEvalNaturalIntent = <|"schedule" -> "Schedule",
+  "mail_new" -> "NewMail", "refresh_summary" -> "RefreshSummary"|>;
+iClaudeEvalRequestQ[task_String, action_String] :=
+  Module[{r = Missing["NoPredicate"],
+          intent = Lookup[$iClaudeEvalNaturalIntent, action, None]},
+    If[StringQ[intent] &&
+       Names["SourceVault`SourceVaultPromptRequestQ"] =!= {},
+      r = Quiet @ Check[
+        iClaudeSymbolByName["SourceVault`SourceVaultPromptRequestQ"][task, intent],
+        Missing["PredicateFailed"]]];
+    r =!= False];
+iClaudeEvalNaturalEntry[task_String] :=
+  SelectFirst[$iClaudeEvalNaturalPatterns,
+    Quiet @ Check[StringContainsQ[task, First[#]], False] &&
+      iClaudeEvalRequestQ[task, Last[#]] &,
+    None];
+iClaudeEvalNaturalEntry[_] := None;
+
 (* \:30bf\:30b9\:30af\:6587\:5b57\:5217\:3092\:30d1\:30bf\:30fc\:30f3\:8f9e\:66f8\:3068\:7167\:5408\:3001\:30de\:30c3\:30c1\:3057\:305f\:3089 act \:3092\:547c\:3076\:3002 *)
 iClaudeEvalNaturalMatch[task_String, optsList_List] :=
   Module[{verbose = TrueQ[$ClaudeEvalNaturalVerbose], action, matched},
@@ -23196,11 +23271,7 @@ iClaudeEvalNaturalMatch[task_String, optsList_List] :=
        RegularExpression \:3092 Blank \:30d1\:30bf\:30fc\:30f3\:3067\:6319\:3080\:3068 Mathematica \:304c\:6b63\:3057\:304f
        \:89e3\:91c8\:3067\:304d\:305a\:6975\:7aef\:306b\:9045\:304f\:306a\:308b\:3002StringContainsQ \:306f RegularExpression \:3092
        \:305d\:306e\:307e\:307e\:53d7\:3051\:53d6\:308a\:3001\:90e8\:5206\:30de\:30c3\:30c1\:3092\:52b9\:7387\:7684\:306b\:5224\:5b9a\:3059\:308b\:3002 *)
-    matched = SelectFirst[$iClaudeEvalNaturalPatterns,
-      Quiet @ Check[
-        StringContainsQ[task, First[#]],
-        False] &,
-      None];
+    matched = iClaudeEvalNaturalEntry[task];
 
     If[matched === None, Return[$iClaudeEvalNotDispatched]];
     action = Last[matched];
@@ -23347,8 +23418,7 @@ iClaudeEvalTryPromptRouter[task_String, optsList_List] :=
        prompts so unrelated tasks that merely mention a level keep their
        normal routing. *)
     If[NumberQ[iClaudeEvalExtractAccessLevel[task]] &&
-       With[{m = SelectFirst[$iClaudeEvalNaturalPatterns,
-           Quiet @ Check[StringContainsQ[task, First[#]], False] &, None]},
+       With[{m = iClaudeEvalNaturalEntry[task]},
          m =!= None && Last[m] === "schedule"],
       Return[$iClaudeEvalNotDispatched]];
     (* Order 9 saved-prompt proposer (weak call). This runs BEFORE the
@@ -29918,9 +29988,36 @@ iPackageDocsContext[task_String] :=
        (\:7121\:3051\:308c\:3070 example.md) \:3092\:6ce8\:5165\:3057\:3001LLM \:304c\:6b63\:3057\:3044\:30ed\:30fc\:30c9+\:8d77\:52d5\:30b3\:30fc\:30c9\:3092
        \:751f\:6210\:3067\:304d\:308b\:3088\:3046\:306b\:3059\:308b\:3002budget cap \:5f8c\:306b\:8ffd\:52a0\:3057\:78ba\:5b9f\:306b\:6b8b\:3059
        (wfDocs \:306f\:51b2\:982d\:3067\:7b97\:51fa\:6e08\:307f)\:3002 *)
+    (* 2026-12-07: 依頼に名前の出たパッケージがこのカーネルに読み込まれていなければ、そう書く
+       (予算の外に足して必ず残す)。所有者の result.nb (同日) では 情報工学科成績.wl が読み込まれておらず、
+       LLM はソースを読んで 成績リスト[4] を使う式を出し、未評価のまま「一覧ができた」と答えた *)
+    ctx = ctx <> Quiet @ Check[iPackageLoadStateNote[mentioned, pkgDir], ""];
     ctx = ctx <> wfDocs;
     ctx
   ];
+
+(* 依頼に名前の出たパッケージ (pkgDir/<名前>.wl) のうち、文脈 (BeginPackage) が $Packages に無いものの注記。
+   無ければ "" *)
+iPackageLoadStateNote[pkgs_List, dir_String] :=
+  Module[{notes},
+    notes = DeleteCases[
+      Function[p, Module[{f, c},
+        If[! StringQ[p], Return[None, Module]];
+        f = FileNameJoin[{dir, p <> ".wl"}];
+        If[! FileExistsQ[f], Return[None, Module]];
+        c = iPackageFileContext[f];
+        If[! StringQ[c] || MemberQ[$Packages, c], Return[None, Module]];
+        "- " <> p <> ".wl (\:6587\:8108 " <> c <> "): Needs[\"" <> c <> "\", \"" <> p <> ".wl\"]"]] /@ pkgs,
+      None];
+    If[notes === {}, "",
+      "\n=== \:30d1\:30c3\:30b1\:30fc\:30b8\:306e\:8aad\:307f\:8fbc\:307f\:72b6\:614b ===\n" <>
+      "\:6b21\:306e\:30d1\:30c3\:30b1\:30fc\:30b8\:306f\:3001\:3053\:306e\:30ab\:30fc\:30cd\:30eb\:306b\:307e\:3060\:8aad\:307f\:8fbc\:307e\:308c\:3066\:3044\:307e\:305b\:3093\:3002" <>
+      "\:305d\:306e\:95a2\:6570\:3092\:547c\:3093\:3067\:3082\:672a\:8a55\:4fa1\:306e\:307e\:307e\:8fd4\:308a\:3001\:30c7\:30fc\:30bf\:306f\:5f97\:3089\:308c\:307e\:305b\:3093 (\:6697\:53f7\:5316\:3057\:305f\:30c7\:30fc\:30bf\:3082\:8aad\:307e\:308c\:307e\:305b\:3093)\:3002\n" <>
+      StringRiffle[notes, "\n"] <> "\n" <>
+      "\:4f7f\:3046\:3068\:304d\:306f\:3001\:307e\:305a\:8aad\:307f\:8fbc\:307f (\:3068\:3001\:6587\:66f8\:304c\:6c42\:3081\:308b\:521d\:671f\:5316) \:3060\:3051\:306e\:5f0f\:3092\:51fa\:3057\:3001" <>
+      "\:5b9f\:884c\:306e\:7d50\:679c\:3092\:898b\:3066\:304b\:3089\:3001\:95a2\:6570\:3092\:4f7f\:3046\:5f0f\:3092\:5225\:306b\:51fa\:3057\:3066\:304f\:3060\:3055\:3044\:3002" <>
+      "1 \:3064\:306e\:5f0f\:306e\:4e2d\:3067\:8aad\:307f\:8fbc\:3093\:3067\:4f7f\:3046\:3068\:3001\:540d\:524d\:304c\:8aad\:307f\:8fbc\:307f\:306e\:524d\:306b\:4f5c\:3089\:308c\:3066\:672a\:5b9a\:7fa9\:306e\:307e\:307e\:6b8b\:308a\:307e\:3059\:3002\n"]];
+iPackageLoadStateNote[___] := "";
 
 (* ============================================================
    \:30ef\:30fc\:30af\:30d5\:30ed\:30fc API \:30c9\:30ad\:30e5\:30e1\:30f3\:30c8 (docs/api.md) \:306e\:751f\:6210\:3068\:6ce8\:5165\:3002
@@ -31626,7 +31723,9 @@ iUpdateDocsParallel[sourceCode_String, packageName_String, nb_NotebookObject,
        \:5171\:6709 polling tick \:306b\:76f8\:4e57\:308a (rule 95)\:3001\:30b8\:30e7\:30d6\:5b8c\:4e86\:3067\:81ea\:5df1\:89e3\:9664\:3002 *)
     With[{jid = jobId, sk = "docpar-status-" <> jobId},
       ClaudeRegisterPollingTick[sk, Function[iDocParallelStatusTick[jid, sk]],
-        "Caller" -> "DocUpdate", "Phase" -> "external"]];
+        "Caller" -> "DocUpdate", "Phase" -> "external",
+        (* 2026-12-08: 進みが変わった回・$iClaudeDocExtStatusRefreshSeconds ごとの回だけ起こす *)
+        "DueFn" -> Function[Null, iDocParallelStatusDueQ[jid, sk]]]];
     iSafeSetWindowStatus[nb, iL["\:30c9\:30ad\:30e5\:30e1\:30f3\:30c8\:66f4\:65b0\:6e96\:5099\:4e2d... ", "Preparing doc update... "] <>
       ToString[Length[nonReadme] + Length[readme]] <> iL[" \:4ef6", " files"]];
     iDocParallelPump[jobId];
@@ -31636,6 +31735,23 @@ iUpdateDocsParallel[sourceCode_String, packageName_String, nb_NotebookObject,
 (* \:5171\:6709 polling tick \:304b\:3089\:547c\:3070\:308c\:308b\:30b9\:30c6\:30fc\:30bf\:30b9\:8868\:793a tick\:3002
    \:30a6\:30a3\:30f3\:30c9\:30a6\:30b9\:30c6\:30fc\:30bf\:30b9\:30d0\:30fc\:306b\:300c\:5b8c\:4e86 N/M \[Bullet] K \:4e26\:5217\:5b9f\:884c\:4e2d \[Bullet] \:7d4c\:904e Ts\:300d\:3092\:30e9\:30a4\:30d6\:8868\:793a\:3002
    \:30b8\:30e7\:30d6\:304c\:6d88\:3048\:305f\:3089 (\:5b8c\:4e86/\:4e2d\:65ad) \:30b9\:30c6\:30fc\:30bf\:30b9\:3092\:30af\:30ea\:30a2\:3057\:3066\:81ea\:5df1\:89e3\:9664\:3059\:308b\:3002 *)
+(* 2026-12-08: この tick は 3 秒ごとに状態行 (経過秒数) を書き、そのたびに FE probe と書き込みで FE と
+   往復していた (12-08 12:46 の FE フリーズと同じ型。iClaudeDocExtPollTick の注)。進み (総数・完了数・
+   並列数) が変わった回と $iClaudeDocExtStatusRefreshSeconds ごとの回だけ起こす *)
+iDocParallelStatusSig[st_Association] :=
+  {Lookup[st, "total", 0] + Length[Replace[Lookup[st, "readme", {}], Except[_List] -> {}]],
+   Length[Replace[Lookup[st, "done", {}], Except[_List] -> {}]],
+   Length[Replace[Lookup[st, "launched", {}], Except[_List] -> {}]]};
+
+iDocParallelStatusDueQ[jobId_String, statusKey_String] :=
+  Module[{st = Lookup[$iDocParallelJobs, jobId, $Failed]},
+    If[!AssociationQ[st],
+      Quiet @ ClaudeUnregisterPollingTick[statusKey];
+      Return[False, Module]];
+    iDocParallelStatusSig[st] =!= Lookup[st, "statusSig", None] ||
+      AbsoluteTime[] - Replace[Lookup[st, "statusShownAt", 0], Except[_?NumericQ] -> 0] >=
+        If[NumericQ[$iClaudeDocExtStatusRefreshSeconds], $iClaudeDocExtStatusRefreshSeconds, 30]];
+
 iDocParallelStatusTick[jobId_String, statusKey_String] :=
   Module[{st = Lookup[$iDocParallelJobs, jobId, $Failed], doneN, grandTotal, inflight, elapsed},
     If[!AssociationQ[st],
@@ -31645,6 +31761,10 @@ iDocParallelStatusTick[jobId_String, statusKey_String] :=
     doneN      = Length[Replace[Lookup[st, "done", {}], Except[_List] -> {}]];
     inflight   = Length[Replace[Lookup[st, "launched", {}], Except[_List] -> {}]];
     elapsed    = Round[AbsoluteTime[] - Lookup[st, "startTime", AbsoluteTime[]]];
+    (* 見せた進みと時刻を控える (iDocParallelStatusDueQ が比べる) *)
+    If[AssociationQ[$iDocParallelJobs] && AssociationQ[Lookup[$iDocParallelJobs, jobId, None]],
+      $iDocParallelJobs[jobId] = Join[$iDocParallelJobs[jobId],
+        <|"statusSig" -> iDocParallelStatusSig[st], "statusShownAt" -> AbsoluteTime[]|>]];
     iSafeSetWindowStatus[Lookup[st, "nb", $Failed],
       iL["Claude \:30c9\:30ad\:30e5\:30e1\:30f3\:30c8\:751f\:6210\:4e2d ", "Generating docs "] <>
       ToString[doneN] <> "/" <> ToString[grandTotal] <> " \[Bullet] " <>
@@ -32545,7 +32665,9 @@ iDocExtSpawn[jobId_String, jobDir_String, nb_, packageName_String, targetDocs_Li
       Quiet @ Check[
         ClaudeRegisterPollingTick["docext-poll",
           Function[Null, iClaudeDocExtPollTick[]],
-          "Caller" -> "DocUpdate", "Phase" -> "external"], Null]];
+          "Caller" -> "DocUpdate", "Phase" -> "external",
+          (* 2026-12-08: 進みが変わった回・$iClaudeDocExtStatusRefreshSeconds ごとの回だけ起こす *)
+          "DueFn" -> Function[Null, iClaudeDocExtPollDueQ[]]], Null]];
     nbPrint[nb, Style["外部プロセスでドキュメント更新を開始: " <>
       ToString[Length[targetDocs]] <> " 件 (モデル: " <> iDocModelLabel[] <>
       ", ジョブ: " <> jobId <> ")。FE は塞ぎません。進捗は追記されます。", Bold]];
@@ -32572,7 +32694,9 @@ iDocExtEnqueueSeatWait[jobId_String, jobDir_String, nb_, packageName_String,
       Quiet @ Check[
         ClaudeRegisterPollingTick["docext-seatwait",
           Function[Null, iClaudeDocExtSeatWaitTick[]],
-          "Caller" -> "DocUpdate", "Phase" -> "external"], Null]];
+          "Caller" -> "DocUpdate", "Phase" -> "external",
+          (* 2026-12-08: 席を取り直す回 ($iClaudeDocExtSeatRetrySeconds ごと) だけ起こす *)
+          "DueFn" -> Function[Null, iClaudeDocExtSeatWaitDueQ[]]], Null]];
     nbPrint[nb, Style["⏳ ライセンス席が空いていないため外部プロセスの起動を待機します (最大 " <>
       ToString[Round[ClaudeCode`$ClaudeDocExtSeatWaitSeconds/60]] <> " 分、" <>
       ToString[Round[$iClaudeDocExtSeatRetrySeconds]] <> " 秒ごとに再試行、ジョブ: " <> jobId <>
@@ -32583,6 +32707,19 @@ iDocExtEnqueueSeatWait[jobId_String, jobDir_String, nb_, packageName_String,
     iClaudeFreezeLog["docext-seat-wait", jobId];
     jobId
   ];
+
+(* 2026-12-08: 席待ちの tick を起こすか (カーネルの中だけで判定)。iClaudeDocExtSeatWaitOne は
+   $iClaudeDocExtSeatRetrySeconds が経つまで何もせずに戻るので、その間はインスタンスも FE probe も要らない。
+   待ちが無くなったら、ここで登録を外す (本体が外すのと同じ。FE には触らない) *)
+iClaudeDocExtSeatWaitDueQ[] :=
+  Module[{pend = $iClaudeDocExtPending, now = AbsoluteTime[]},
+    If[!AssociationQ[pend] || Length[pend] === 0,
+      If[Length[DownValues[ClaudeUnregisterPollingTick]] > 0,
+        Quiet @ ClaudeUnregisterPollingTick["docext-seatwait"]];
+      Return[False, Module]];
+    AnyTrue[Values[pend],
+      ! AssociationQ[#] ||
+        now - Replace[Lookup[#, "LastTry", 0], Except[_?NumericQ] -> 0] >= $iClaudeDocExtSeatRetrySeconds &]];
 
 iClaudeDocExtSeatWaitTick[] :=
   Quiet @ Check[
@@ -32642,7 +32779,44 @@ iDocExtSeatWaitGiveUp[jid_String, p_Association, why_String] :=
       iSafeSetWindowStatus[nb, "⛔ ドキュメント更新: 席待ちタイムアウト"]]
   ];
 
-(* ── FE 側: 軽量 poll tick (status.json/done.json を読むだけ) ── *)
+(* ── FE 側: 軽量 poll tick (status.json/done.json を読むだけ) ──
+   2026-12-08 (strixhalo128 12:46 の FE フリーズ): この tick は 3 秒ごとに起き、そのたびに FE probe と
+   状態行 (経過秒数) の書き込みで FE と 2 往復していた (ワーカーは 2 秒ごとに status.json の Heartbeat を
+   書き直すので、ファイルの時刻では「変わった」を判定できない)。直し: 進み (イベント数・完了数・総数・
+   並列数) が変わった回、done.json が出た回、ワーカーが終わった回、$iClaudeDocExtStatusRefreshSeconds
+   ごとの回だけ起こし、状態行も同じ条件のときだけ書く。イベントの追記は今までどおり出たときに書く *)
+If[!NumericQ[$iClaudeDocExtStatusRefreshSeconds], $iClaudeDocExtStatusRefreshSeconds = 30];
+
+iClaudeDocExtStatusSig[st_Association] :=
+  {Lookup[st, "EventTotal", Missing[]], Lookup[st, "DoneCount", Missing[]],
+   Lookup[st, "Total", Missing[]],
+   Length[Replace[Lookup[st, "Inflight", {}], Except[_List] -> {}]]};
+iClaudeDocExtStatusSig[_] := None;
+
+iClaudeDocExtStatusDueQ[info_Association, sig_, now_?NumericQ] :=
+  sig =!= Lookup[info, "ShownSig", None] ||
+    now - Replace[Lookup[info, "StatusShownAt", 0], Except[_?NumericQ] -> 0] >=
+      $iClaudeDocExtStatusRefreshSeconds;
+
+(* この job に、この回にすることがあるか (カーネルの中だけ: ファイルとプロセスを見る) *)
+iClaudeDocExtJobDueQ[info_Association, now_?NumericQ] :=
+  Module[{jobDir = Lookup[info, "JobDir", ""]},
+    TrueQ[
+      FileExistsQ[FileNameJoin[{jobDir, "done.json"}]] ||
+      Quiet[Check[ToString[ProcessStatus[Lookup[info, "Proc", Null]]], "Running"]] === "Finished" ||
+      iClaudeDocExtStatusDueQ[info,
+        iClaudeDocExtStatusSig[iDocExtReadJson[FileNameJoin[{jobDir, "status.json"}]]], now]]];
+iClaudeDocExtJobDueQ[_, _] := True;
+
+(* docext-poll の DueFn。job が無くなったら、ここで登録を外す (本体が外すのと同じ。FE には触らない) *)
+iClaudeDocExtPollDueQ[] :=
+  Module[{jobs = $iClaudeDocExtJobs, now = AbsoluteTime[]},
+    If[!AssociationQ[jobs] || Length[jobs] === 0,
+      If[Length[DownValues[ClaudeUnregisterPollingTick]] > 0,
+        Quiet @ ClaudeUnregisterPollingTick["docext-poll"]];
+      Return[False, Module]];
+    AnyTrue[Values[jobs], iClaudeDocExtJobDueQ[#, now] &]];
+
 iClaudeDocExtPollTick[] :=
   Quiet @ Check[
     Module[{jobs = $iClaudeDocExtJobs},
@@ -32656,11 +32830,19 @@ iClaudeDocExtPollTick[] :=
 iClaudeDocExtPollOne[jid_String, info_Association] :=
   Module[{jobDir = Lookup[info, "JobDir", ""], nb = Lookup[info, "Nb", None],
           pkg = Lookup[info, "Package", ""], donePath, statusPath, d, st,
-          evs, idx, tot, newN, procSt, fa},
+          evs, idx, tot, newN, procSt, fa, now = AbsoluteTime[], sig, showStatus = False},
     donePath   = FileNameJoin[{jobDir, "done.json"}];
     statusPath = FileNameJoin[{jobDir, "status.json"}];
     (* 進捗イベント描画 + ステータスバー更新 (done 前に必ず 1 回は反映) *)
     st = iDocExtReadJson[statusPath];
+    (* 2026-12-08: 状態行は進みが変わったとき・$iClaudeDocExtStatusRefreshSeconds ごとにだけ書く。
+       見せた進みと時刻を控え、DueFn (iClaudeDocExtJobDueQ) が同じ控えと比べる *)
+    sig = iClaudeDocExtStatusSig[st];
+    showStatus = TrueQ[iClaudeDocExtStatusDueQ[info, sig, now]];
+    If[showStatus,
+      Module[{e = $iClaudeDocExtJobs[jid]},
+        If[AssociationQ[e],
+          e["ShownSig"] = sig; e["StatusShownAt"] = now; $iClaudeDocExtJobs[jid] = e]]];
     If[AssociationQ[st],
       evs = Replace[Lookup[st, "Events", {}], Except[_List] -> {}];
       tot = Replace[Lookup[st, "EventTotal", Length[evs]], Except[_Integer] -> Length[evs]];
@@ -32673,7 +32855,7 @@ iClaudeDocExtPollOne[jid_String, info_Association] :=
         Module[{e = $iClaudeDocExtJobs[jid]},
           If[AssociationQ[e],
             e["EventIdx"] = tot; $iClaudeDocExtJobs[jid] = e]]];
-      If[MatchQ[nb, _NotebookObject] && !FileExistsQ[donePath],
+      If[showStatus && MatchQ[nb, _NotebookObject] && !FileExistsQ[donePath],
         iSafeSetWindowStatus[nb, "Claude ドキュメント生成中 (外部) " <>
           ToString[Lookup[st, "DoneCount", 0]] <> "/" <>
           ToString[Lookup[st, "Total", 0]] <> " \[Bullet] " <>
@@ -46554,12 +46736,18 @@ iToolExecMathematica[input_Association, accessSpec_Association,
       True, 30
     ];
     
-    execResult = NBAccess`NBExecuteHeldExpr[heldExpr, accessSpec,
-      "TimeConstraint" -> timeout];
-    (* 2026-09-18: 提案コード実行と同じく privacy を合成してから redact する *)
-    redacted   = NBAccess`NBRedactExecutionResult[
-      iRuntimeMergeResultPrivacy[execResult], accessSpec];
-    
+    (* 2026-12-04: 提案コードの実行 (ExecuteProposal) と同じく、暗号化したデータの読み出しを断っていたら
+       LLM に渡る結果に注記を足す (ツールの実行も tick の中なので、段 1 の読み出しは尋ねられずに断られる) *)
+    With[{arMark = iRuntimeAtRestMark[]},
+      execResult = NBAccess`NBExecuteHeldExpr[heldExpr, accessSpec,
+        "TimeConstraint" -> timeout];
+      (* 2026-09-18: 提案コード実行と同じく privacy を合成してから redact する *)
+      redacted   = NBAccess`NBRedactExecutionResult[
+        iRuntimeMergeResultPrivacy[execResult], accessSpec];
+      With[{arInfo = iRuntimeAtRestRefusedSince[arMark]},
+        If[AssociationQ[arInfo] && AssociationQ[redacted],
+          redacted = iRuntimeAtRestAnnotateRedacted[redacted, arInfo]]]];
+
     <|"Success"        -> TrueQ[Lookup[execResult, "Success", False]],
       "RawResult"      -> Lookup[execResult, "RawResult", None],
       "RedactedResult" -> Lookup[redacted, "RedactedResult", ""],
@@ -47726,8 +47914,16 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
                     "SanitizedExpr" -> heldExpr|>];
                 (* Permit のときは RouteAdvice を付与 (既存挙動互換) *)
                 If[Lookup[vr, "Decision", "Deny"] === "Permit",
-                  Append[vr, "RouteAdvice" -> Quiet @ Check[
-                    NBAccess`NBRouteDecision[accessSpec], None]],
+                  With[{vrP = Append[vr, "RouteAdvice" -> Quiet @ Check[
+                      NBAccess`NBRouteDecision[accessSpec], None]]},
+                    (* 2026-12-05 (result3.nb): 暗号化したデータ (段 1) を読みそうな式は、tick では解錠を尋ねられない。
+                       ここで「メインの評価で実行する」待ちにし、表示のコールバックが書くセルの評価から実行する
+                       (iRuntimeAtRestMainLinkWantedQ / ClaudeRuntimeRunPending)。承認を求めるのではない *)
+                    If[TrueQ[Quiet @ Check[
+                         iRuntimeAtRestMainLinkWantedQ[proposal, heldExpr, nb], False]],
+                      iClaudeFreezeLog["validate-atrest-mainlink", ""];
+                      iRuntimeAtRestMainLinkValidation[vrP],
+                      vrP]],
                   vr]
               ]
           ]
@@ -47749,6 +47945,11 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
              NeedsApproval を Permit 昇格させる。Deny は昇格しない (NBAccess 側で保証)。 *)
           userApprovalMode = If[TrueQ[Lookup[proposal, "UserApproved", False]],
             "UserApproved", "None"];
+          (* 2026-12-05 (result3.nb): 「メインの評価で実行する」待ちから来た実行 (ClaudeRuntimeRunPending) は、
+             所有者の承認ではない。ClaudeApproveProposal は UserApproved を刻むが、ここで "None" に戻す
+             (NBAccess は元の判定 Permit のまま実行する。NeedsApproval の頭を昇格させない)。 *)
+          If[iRuntimeAtRestMainLinkValidationQ[validationResult],
+            userApprovalMode = "None"];
           (* \:518d\:5b9f\:884c\:7528: LLM \:751f\:6210\:30b3\:30fc\:30c9\:3082\:542b\:3081\:3001\:5b9f\:884c\:3059\:308b\:5f0f\:3092 InputForm \:6587\:5b57\:5217\:5316\:3057\:3066
              \:5171\:6709\:5909\:6570\:306b\:683c\:7d0d\:3002SaveLastPrompt \:304c\:62fe\:3063\:3066 TargetExprString \:306b\:4fdd\:5b58\:3057\:3001
              ToInput / Replayable \:5224\:5b9a\:306b\:4f7f\:3046\:3002\:5168\:5b9f\:884c\:7d4c\:8def (async/sync/NBExecuteHeldExpr) \:306e
@@ -47854,7 +48055,10 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
           With[{asyncSpec = NBAccess`NBMakeRuntimeAccessSpec[
               <|"ConfidentialSymbols" -> confVarNames, "Secrets" -> secrets,
                 "Caller" -> "ClaudeEvalProposal"|>, "ProposalEval"]},
-          If[iShouldExecuteAsync[heldExpr, asyncSpec, effectiveTimeout],
+          (* 2026-12-05: 「メインの評価で実行する」待ちから来た実行は、別カーネルへ回さない
+             (別カーネルでは解錠を尋ねられない。ここで実行するために待たせた) *)
+          If[! iRuntimeAtRestMainLinkValidationQ[validationResult] &&
+             iShouldExecuteAsync[heldExpr, asyncSpec, effectiveTimeout],
             asyncResult = iSubmitParallelExecution[heldExpr, asyncSpec, effectiveTimeout];
             If[AssociationQ[asyncResult] &&
                TrueQ[Lookup[asyncResult, "Async", False]],
@@ -47883,7 +48087,34 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
                  ToString[effectiveTimeout] <> "s)..."]];
           iClaudeFreezeLog["exec-start",
             "timeout=" <> ToString[effectiveTimeout]];
-          Module[{iExecR, svScoped, svPriv = 0.},
+          Module[{iExecR, svScoped, svPriv = 0.,
+                  (* 2026-12-04: 保存時の暗号化で「尋ねられずに断った読み出し」をこの実行の範囲で数える *)
+                  arMark = iRuntimeAtRestMark[], arInfo = None,
+                  (* 2026-12-04 (result2.nb): 尋ねられる評価 (承認ボタンの本体 = メインの評価) で実行しているか。
+                     そのときは、(1) 解錠の操作を待つ時間を時間制限に見込み、(2) この実行を読むときの解錠の
+                     ひと区切りにする (直前のセルで開いた解錠は使わず必ず尋ね、ここで開いた解錠は実行の終わりに閉じる)。
+                     tick の中の実行 (尋ねられない) は従来どおり *)
+                  arCanAsk = iRuntimeAtRestCanAskQ[], arTimeout, arScope = None,
+                  runHeld},
+            arTimeout = iRuntimeAtRestTimeout[effectiveTimeout, arCanAsk];
+            runHeld[] := Block[{$iRuntimeExecutingProposal = True},
+              If[TrueQ[arCanAsk] && iRuntimeAtRestScopeAvailableQ[],
+                With[{rs = iClaudeSymbolByName["SourceVault`SourceVaultAtRestWithReadScope"],
+                      lab = iRuntimeAtRestAskLabel[heldExpr, userApprovalMode]},
+                  With[{w = rs[
+                      NBAccess`NBExecuteHeldExpr[heldExpr, accessSpec,
+                        "TimeConstraint" -> arTimeout,
+                        "ApprovalMode" -> userApprovalMode],
+                      "Input" -> lab]},
+                    If[AssociationQ[w] && KeyExistsQ[w, "Value"],
+                      arScope = KeyDrop[w, "Value"]; w["Value"],
+                      w]]],
+                NBAccess`NBExecuteHeldExpr[heldExpr, accessSpec,
+                  "TimeConstraint" -> arTimeout,
+                  "ApprovalMode" -> userApprovalMode]]];
+            If[TrueQ[arCanAsk],
+              iClaudeFreezeLog["exec-atrest-askable",
+                "timeout=" <> ToString[arTimeout]]];
             (* 2026-09-18: SourceVault の評価スコープ透かしをこの実行の範囲で
                計測する (SourceVaultWithPrivacyScope は外側へ Max で伝搬するので
                既存の透かしは下がらない)。値はノートブック表示の機密スタンプに
@@ -47894,19 +48125,37 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
                  利用者の依頼と区別し、この範囲の透かしを読めるようにする *)
               svScoped = With[{
                   scope = iClaudeSymbolByName["SourceVault`SourceVaultWithPrivacyScope"]},
-                scope[Block[{$iRuntimeExecutingProposal = True},
-                  NBAccess`NBExecuteHeldExpr[heldExpr, accessSpec,
-                    "TimeConstraint" -> effectiveTimeout,
-                    "ApprovalMode" -> userApprovalMode]]]];
+                scope[runHeld[]]];
               If[AssociationQ[svScoped] && KeyExistsQ[svScoped, "Value"],
                 iExecR = svScoped["Value"];
                 svPriv = iRuntimeClipPrivacy[Lookup[svScoped, "Privacy", 1.]],
                 iExecR = svScoped],
-              iExecR = Block[{$iRuntimeExecutingProposal = True},
-                NBAccess`NBExecuteHeldExpr[heldExpr, accessSpec,
-                  "TimeConstraint" -> effectiveTimeout,
-                  "ApprovalMode" -> userApprovalMode]]];
+              iExecR = runHeld[]];
             iClaudeFreezeLog["exec-end", ""];
+            (* 2026-12-04: 尋ねられる評価で、所有者が解錠を取り消した (か、ほどけなかった) 組があれば印を付ける
+               (RedactResult が LLM 向けの注記を足す: 空・Missing・Failed を「無い」と取り違えさせない)。
+               解錠した組は記録だけ (鍵の組の名前。中身は無い) *)
+            If[AssociationQ[arScope],
+              With[{un = Select[Lookup[arScope, "Unlocked", {}], StringQ],
+                    de = Select[Lookup[arScope, "Declined", {}], StringQ]},
+                If[un =!= {},
+                  iClaudeFreezeLog["exec-atrest-unlocked", StringRiffle[un, ","]]];
+                If[de =!= {},
+                  iClaudeFreezeLog["exec-atrest-declined", StringRiffle[de, ","]];
+                  If[AssociationQ[iExecR],
+                    iExecR = Append[iExecR,
+                      "AtRestDeclined" -> iRuntimeAtRestDeclinedInfo[de]]]]]];
+            (* 2026-12-04: この実行の中で、暗号化したデータ (段 1) の読み出しを断っていたら、
+               結果に印を付け (RedactResult が LLM 向けの注記を足す)、ノートブックへの案内を貯める
+               (iRuntimeDisplayResult が最後に 1 回書く)。結果そのものは変えない。 *)
+            arInfo = iRuntimeAtRestRefusedSince[arMark];
+            If[AssociationQ[arInfo],
+              iClaudeFreezeLog["exec-atrest-refused",
+                ToString[Lookup[arInfo, "Count", "?"]] <> " " <>
+                StringRiffle[Select[Lookup[arInfo, "KeyGroups", {}], StringQ], ","]];
+              iRuntimeNoteAtRestRefused[nb, heldExpr, arInfo];
+              If[AssociationQ[iExecR],
+                iExecR = Append[iExecR, "AtRestRefused" -> arInfo]]];
             (* 2026-10-01: 定義の無い関数の呼び出しがそのまま返ったら成功扱いに
                しない (iRuntimeUndefinedCallInfo)。Error 文字列は ClaudeRuntime の
                ClaudeClassifyFailure が "UndefinedFunction" として再試行可能に分類し、
@@ -47958,7 +48207,18 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
             With[{p = If[AssociationQ[merged], iRuntimeClipPrivacy[Lookup[merged, "EvaluationPrivacy", 0.]], 0.],
                 al = Lookup[ctxAccessSpec, "AccessLevel", accessLevel]},
               If[NumericQ[p] && NumericQ[al] && p > 0 && p <= al, iRuntimeWebGuardNoteExec[nb, p]]];
-            NBAccess`NBRedactExecutionResult[merged, ctxAccessSpec]]
+            (* 2026-12-04: 暗号化したデータの読み出しを断った実行なら、LLM に渡る結果の先頭に注記を足す
+               (空・Missing・Failed を「データが無い」と取り違えて、別の原因を作文させない) *)
+            With[{red = NBAccess`NBRedactExecutionResult[merged, ctxAccessSpec],
+                ar = If[AssociationQ[executionResult],
+                  Lookup[executionResult, "AtRestRefused", None], None],
+                (* 2026-12-04: 尋ねられる評価で、所有者が解錠を取り消した組 *)
+                ad = If[AssociationQ[executionResult],
+                  Lookup[executionResult, "AtRestDeclined", None], None]},
+              With[{red2 = If[AssociationQ[red] && AssociationQ[ad],
+                  iRuntimeAtRestAnnotateDeclined[red, ad], red]},
+                If[AssociationQ[red2] && AssociationQ[ar],
+                  iRuntimeAtRestAnnotateRedacted[red2, ar], red2]]]]
         ]
       ],
       
@@ -49493,6 +49753,470 @@ iRuntimeSVPrivacyScopeAvailableQ[] :=
     Length[DownValues[s]] > 0 &&
     MemberQ[Attributes[s], HoldFirst | HoldAll]];
 
+(* ---- 保存時の暗号化: 尋ねられずに断った読み出し (2026-12-04) ----
+   runtime は提案コードを tick (ScheduledTask) の中で実行する。そこでは SourceVault_atrest の段 1
+   (成績・名簿・提出物など) の読み出しは、セキュリティキーの問い合わせを出せずに断られる
+   (2026-11-28 の決定: LLM の提案コードは、所有者の確認なしに段 1 を読めない)。
+   断られた側の関数が空・Missing・Failed を返すと、所有者には 0 行の表が、LLM には理由の無い失敗が見え、
+   LLM が別の原因 (「; で終わっていたため」など) を作文した (result.nb 2026-12-04)。
+   実行の前後で atrest の通し番号を取り、断りがあれば
+     - 実行結果に "AtRestRefused" を付ける (RedactResult が LLM 向けの注記を足す)
+     - ノートブックに案内を 1 回出す (この式の Input セルを Shift+Enter で評価すれば、その場で尋ねて読める)
+   読みの動きは変えない。自動で評価し直すこともしない (二重実行と、所有者の知らないうちの問い合わせを避ける)。
+   非同期 (別カーネル) の実行は対象外: 別カーネルは FE が無く、このカーネルの通し番号に載らない。 *)
+iRuntimeAtRestMark[] :=
+  If[Names["SourceVault`SourceVaultAtRestRefusalMark"] === {}, None,
+    With[{f = iClaudeSymbolByName["SourceVault`SourceVaultAtRestRefusalMark"]},
+      If[Length[DownValues[f]] === 0, None,
+        With[{m = Quiet @ Check[f[], None]}, If[IntegerQ[m], m, None]]]]];
+iRuntimeAtRestRefusedSince[mark_Integer] :=
+  If[Names["SourceVault`SourceVaultAtRestRefusalsSince"] === {}, None,
+    With[{r = Quiet @ Check[
+        iClaudeSymbolByName["SourceVault`SourceVaultAtRestRefusalsSince"][mark], None]},
+      If[AssociationQ[r] && IntegerQ[Lookup[r, "Count", None]] && r["Count"] > 0,
+        r, None]]];
+iRuntimeAtRestRefusedSince[___] := None;
+
+(* ---- 承認された式は、解錠を尋ねられる評価で実行する (2026-12-04、result2.nb) ----
+   1 回目の修正の後も、所有者が「承認」を押した式 (Cerezo の関数など、承認が要る頭) は成績を読めなかった。
+   承認ボタンの本体は Method -> "Queued" (メインの評価) なのに、実行を ScheduledTask に回していたため、
+   atrest は割り込みの評価として断っていた。承認ボタンの本体でそのまま実行する (iRuntimeApproveAndDisplay)。
+   メインの評価では atrest がその場で窓を出し、所有者が「進める」→ PIN + タッチで、その組の鍵だけをほどく。
+   - この実行は SourceVaultAtRestWithReadScope でひと区切りにする: 直前のセルで開いた解錠は使わず必ず尋ね、
+     ここで開いた解錠は実行の終わりに閉じる (Queued の Button は In の番号を進めないので、区切らないと混ざる)
+   - 所有者が取り消した組は "AtRestDeclined" として LLM に知らせる (再試行・別の原因の作文をさせない)
+   - 解錠の操作を待つ時間は、時間制限に $ClaudeRuntimeAtRestAskAllowanceSeconds を足して見込む
+   tick の中の実行 (承認の要らない式) は従来どおり尋ねず、断りを数えて案内する。 *)
+iRuntimeAtRestCanAskQ[] :=
+  Names["SourceVault`SourceVaultAtRestCanAskQ"] =!= {} &&
+  With[{f = iClaudeSymbolByName["SourceVault`SourceVaultAtRestCanAskQ"]},
+    Length[DownValues[f]] > 0 && TrueQ[Quiet @ Check[f[], False]]];
+
+iRuntimeAtRestScopeAvailableQ[] :=
+  Names["SourceVault`SourceVaultAtRestWithReadScope"] =!= {} &&
+  With[{s = iClaudeSymbolByName["SourceVault`SourceVaultAtRestWithReadScope"]},
+    Length[DownValues[s]] > 0 &&
+    MemberQ[Attributes[s], HoldFirst | HoldAll]];
+
+(* ---- 承認の要らない式でも、解錠が要りそうなら、メインの評価で実行する (2026-12-05、result3.nb) ----
+   NBAccess が Permit とする式 (SourceVault* の頭など) は、DAG の tick (割り込みの評価) の中で実行される。
+   そこでは atrest は尋ねない (11-28 の決定のまま) ので、成績を読む式は「案内 + Input セルを Shift+Enter」になり、
+   ClaudeEval の流れの中では解錠を尋ねられなかった。
+   流れ:
+   (1) ValidateProposal: Permit の式が、機密を生むヘッド (NBAccess の表、しきい値以上) を使い、今の評価が尋ねられず、
+       FE があるとき、判定を NeedsApproval / ReasonClass "AtRestUnlock" にする → ClaudeRuntime の既存の承認待ちに入る
+       (ClaudeRuntime.wl には何も足さない。所有者の承認を求めるのではなく、実行の場所を移すための待ち)
+   (2) iRuntimeDisplayResult: 承認 UI の代わりに、短い案内と 1 行の Input セル ClaudeRuntimeRunPending["rid"] を書き、
+       そのセルを自動で評価する (始まらないときは所有者が Shift+Enter)
+   (3) ClaudeRuntimeRunPending: セルの評価 = メインの評価。ClaudeApproveProposal → adapter の ExecuteProposal が
+       尋ねられる評価で走り、読む時点で窓 → PIN + タッチ。結果は続きのターンで LLM に渡る (実行は 1 回)
+   - 承認の代わりにはしない: ExecuteProposal は ApprovalMode を "None" のままにする (NBAccess は元の判定 Permit で実行する)
+   - 見分けから漏れた式 (表に無い関数で読む式、ツール呼び出し mathematica_eval) は、従来どおり tick で実行して案内する
+   - 戻す: ClaudeCode`$ClaudeRuntimeAtRestOnMainLink = False *)
+
+(* 式が、機密を生むヘッド (NBAccess`NBGetConfidentialHeads[]、レベルがしきい値以上) を使っているか。
+   成績・名簿・提出物を返す関数 (SourceVaultCourse*、Cerezo の成績) は 1.0 で登録されている。 *)
+iRuntimeAtRestLikelyReadsQ[heldExpr_HoldComplete] :=
+  Module[{tab, th, names, syms},
+    tab = Quiet @ Check[NBAccess`NBGetConfidentialHeads[], <||>];
+    If[! AssociationQ[tab] || Length[tab] === 0, Return[False]];
+    th = ClaudeCode`$ClaudeRuntimeAtRestMainLinkLevel;
+    If[! NumericQ[th], th = 0.95];
+    names = Keys[Select[tab, NumericQ[#] && # >= th &]];
+    If[names === {}, Return[False]];
+    syms = Quiet @ Check[
+      DeleteDuplicates @ Cases[heldExpr,
+        s_Symbol :> SymbolName[Unevaluated[s]], {0, Infinity}, Heads -> True],
+      {}];
+    ListQ[syms] && IntersectingQ[syms, names]];
+iRuntimeAtRestLikelyReadsQ[___] := False;
+
+(* メインの評価へ移せる FE があるか。FE が起動したカーネルでは $Notebooks はどこでも True。
+   スクリプトから動かす隠れた FE (UsingFrontEnd) では、スクリプトの評価の中だけ True で tick の中は False
+   (2026-12-05 に測った) なので、試験は seam を立てる。FE の無いカーネルでは移さない (セルを評価する者がいない) *)
+If[! ValueQ[$iRuntimeAtRestMainLinkAssumeFE], $iRuntimeAtRestMainLinkAssumeFE = False];
+iRuntimeAtRestMainLinkFEQ[nb_] :=
+  Head[nb] === NotebookObject &&
+  (TrueQ[$Notebooks] || TrueQ[$iRuntimeAtRestMainLinkAssumeFE]);
+
+(* この提案を、tick ではなくメインの評価で実行するか。
+   "TextResponse" のある提案 = LLM の応答のコードブロック。ツール呼び出し (mathematica_eval) の提案には無い
+   (ツールの経路は承認待ちにできず、NeedsApproval は「拒否」として LLM に返るので、対象にしない) *)
+iRuntimeAtRestMainLinkWantedQ[proposal_Association, heldExpr_, nb_] :=
+  TrueQ[ClaudeCode`$ClaudeRuntimeAtRestOnMainLink] &&
+  KeyExistsQ[proposal, "TextResponse"] &&
+  MatchQ[heldExpr, _HoldComplete] &&
+  iRuntimeAtRestMainLinkFEQ[nb] &&
+  iRuntimeAtRestScopeAvailableQ[] &&
+  ! iRuntimeAtRestCanAskQ[] &&
+  iRuntimeAtRestLikelyReadsQ[heldExpr];
+iRuntimeAtRestMainLinkWantedQ[___] := False;
+
+(* Permit の判定を「メインの評価で実行する」待ちに変える。元の判定のキーは残す。
+   BlockingRisk / ExecutionPlacement は上書きする: ClaudeApproveProposal が「FE を止めうる最終動作」の近道
+   (NBExecuteHeldExpr を直に呼び、結果を LLM に渡さない) に入らないように。この式は adapter の ExecuteProposal で実行する *)
+iRuntimeAtRestMainLinkValidation[vr_Association] :=
+  Join[vr, <|
+    "Decision" -> "NeedsApproval",
+    "ReasonClass" -> "AtRestUnlock",
+    "VisibleExplanation" ->
+      iL["暗号化したデータ (成績・名簿など) を読む式なので、メインの評価で実行します (読む時点で解錠を尋ねます)。",
+         "This expression reads encrypted data, so it runs in the main evaluation (it asks to unlock when it reads)."],
+    "BlockingRisk" -> "None",
+    "ExecutionPlacement" -> "MainKernelOnly",
+    "AtRestMainLink" -> True,
+    "AtRestOriginalDecision" -> Lookup[vr, "Decision", "Permit"]|>];
+
+iRuntimeAtRestMainLinkValidationQ[vr_Association] :=
+  Lookup[vr, "ReasonClass", ""] === "AtRestUnlock" && TrueQ[Lookup[vr, "AtRestMainLink", False]];
+iRuntimeAtRestMainLinkValidationQ[___] := False;
+
+(* runtime が「メインの評価で実行する」待ちか *)
+iRuntimeAtRestMainLinkPendingQ[st_Association] :=
+  Lookup[st, "Status", ""] === "AwaitingApproval" &&
+  With[{pend = Lookup[st, "PendingApproval", <||>]},
+    AssociationQ[pend] &&
+    Lookup[pend, "Kind", None] =!= "TimeoutExtension" &&
+    ! TrueQ[Lookup[pend, "DenyOverride", False]] &&
+    iRuntimeAtRestMainLinkValidationQ[Lookup[pend, "ValidationResult", <||>]]];
+iRuntimeAtRestMainLinkPendingQ[___] := False;
+
+iRuntimeAtRestMainLinkCellTag = "claudecode-atrest-mainlink";
+
+(* 案内と、メインの評価に乗せるセルを書いて、そのセルを評価に回す (iRuntimeDisplayResult の承認待ちの節から呼ぶ)。
+   位置は承認 UI と同じ (ジョブのアンカーの直後、無ければノートブックの末尾 = 必ずセルの境界)。
+   セルは ClaudeRuntimeRunPending が終わると消える。評価が始まらないときは、所有者がそのセルを Shift+Enter する。
+   提案の式そのものはここには書かない (結果の表示が、通常の実行と同じ形で式 → 出力 → 回答を書く) *)
+iRuntimeAtRestMainLinkWriteUI[nb_NotebookObject, runtimeId_String, jobId_] :=
+  Module[{approvalTag = "claudecode-approval-" <> runtimeId},
+    Quiet @ NBAccess`NBDeleteCellsByTag[nb, approvalTag];
+    If[StringQ[jobId] && jobId =!= "",
+      If[! TrueQ[NBAccess`NBJobMoveToAnchor[jobId]],
+        Quiet[SelectionMove[nb, After, Notebook, AutoScroll -> False]]];
+      $iJobActiveNb = nb,
+      Quiet[SelectionMove[nb, After, Notebook, AutoScroll -> False]]];
+    NBAccess`NBWriteCell[nb, Cell[
+      iL["\|01F512 暗号化したデータ (成績・名簿など) を読む式です。解錠の確認を出すために、下のセルをメインの評価で実行します。" <>
+           "始まらないときは、下のセルを Shift+Enter で評価してください。",
+         "\|01F512 This expression reads encrypted data. The cell below runs it in the main evaluation so that the unlock prompt can appear. " <>
+           "If it does not start, evaluate the cell below with Shift+Enter."],
+      "Text",
+      FontColor -> RGBColor[0.3, 0.35, 0.6],
+      FontSize -> 11,
+      CellTags -> {"claudecode-notice", approvalTag}]];
+    (* 文脈つきの名前で書く: ノートブックの文脈の設定によらず、同じ関数に解決される *)
+    NBAccess`NBWriteCell[nb, Cell[
+      BoxData[RowBox[{"ClaudeCode`ClaudeRuntimeRunPending", "[",
+        ToString[runtimeId, InputForm], "]"}]],
+      "Input",
+      (* TaggingRules を持たせておくと、機密のターンでも NBWriteCell が機密の印を付けない (このセルに機密は無い) *)
+      TaggingRules -> {"claudecode" -> {"runtimeMainLinkCell" -> True}},
+      CellTags -> {approvalTag, iRuntimeAtRestMainLinkCellTag}]];
+    iClaudeFreezeLog["atrest-mainlink-cell", runtimeId];
+    (* 書いたセルを評価に回す (メインの評価の順番待ちに入る)。禁止の語の検査は NBEvaluatePreviousCell の中にある *)
+    Quiet @ Check[NBAccess`NBEvaluatePreviousCell[nb], Null];
+    If[StringQ[jobId] && jobId =!= "",
+      NBAccess`NBJobResetSlotWritten[jobId, 1];
+      $iJobActiveNb = None];
+    Quiet[CurrentValue[nb, WindowStatusArea] =
+      iL["ClaudeRuntime: メインの評価で実行します (解錠の確認)...",
+         "ClaudeRuntime: running in the main evaluation (unlock prompt)..."]];
+    Null];
+iRuntimeAtRestMainLinkWriteUI[___] := Null;
+
+(* 案内とセルを消す。評価中のセルは、評価が終わってから消す (deferCell -> True のとき、少し後のタスクで) *)
+iRuntimeAtRestMainLinkClearUI[nb_, runtimeId_String, deferCell_ : False] :=
+  If[Head[nb] === NotebookObject,
+    With[{tg = "claudecode-approval-" <> runtimeId},
+      If[TrueQ[deferCell],
+        (* 案内 (評価中でないセル) は今、評価中のセルは後で *)
+        Quiet @ Check[
+          Scan[
+            If[! MemberQ[Flatten[{Quiet[CurrentValue[#, CellTags]]}], iRuntimeAtRestMainLinkCellTag],
+              NotebookDelete[#]] &,
+            Replace[Quiet[Cells[nb, CellTags -> tg]], Except[_List] -> {}]],
+          Null];
+        Quiet @ Check[
+          SessionSubmit[ScheduledTask[
+            Quiet @ Check[NBAccess`NBDeleteCellsByTag[nb, tg], Null], {0.3, 1}]],
+          Null],
+        Quiet @ Check[NBAccess`NBDeleteCellsByTag[nb, tg], Null]]];
+    Null];
+iRuntimeAtRestMainLinkClearUI[___] := Null;
+
+(* 修復のターン (実行に失敗し、runtime が再試行を予約した) を始める。DAG の中の実行なら DAG の後始末が始めるが、
+   メインの評価での実行は DAG の外なので、ここで始める (ClaudeApproveProposal が始めるのは ContinuationPending だけ)。
+   予約の中身 (ContinuationInput) と予算は runtime が決めたもので、ここは始めるだけ *)
+iRuntimeAtRestMainLinkLaunchRepair[runtimeId_String] :=
+  Module[{cur = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[runtimeId], None], contInput, r},
+    If[! AssociationQ[cur], Return[False]];
+    contInput = Lookup[cur, "ContinuationInput", None];
+    If[contInput === None || Lookup[cur, "Status", ""] =!= "Running", Return[False]];
+    cur["Status"] = "Done";
+    ClaudeRuntime`Private`$iClaudeRuntimes[runtimeId] = cur;
+    r = Quiet @ Check[
+      ClaudeRuntime`ClaudeRunTurn[runtimeId, contInput, "Notebook" -> $Failed], $Failed];
+    ! MatchQ[r, $Failed | _Missing]];
+iRuntimeAtRestMainLinkLaunchRepair[___] := False;
+
+(* 公開: 待たせている式を、今の評価で実行する。ClaudeEval が書いたセルの評価 (メインの評価) から呼ばれる。
+   実行と続きのターンの起動はここで行う。表示は、続きのターンがあればその終わりに (NotebookCallback が、通常の実行と
+   同じ形でまとめて書く)、無ければ承認の後と同じくすぐ後のタスクで書く。 *)
+ClaudeRuntimeRunPending[runtimeId_String] :=
+  Module[{st, meta, nb, tag, result, aborted = False, outcome},
+    st = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[runtimeId], None];
+    If[! AssociationQ[st], Return[Missing["NoRuntime", runtimeId]]];
+    meta = Lookup[st, "Metadata", <||>];
+    If[! AssociationQ[meta], meta = <||>];
+    nb  = Lookup[meta, "Notebook", None];
+    tag = Lookup[meta, "Tag", iSessionTag[]];
+    If[Lookup[st, "Status", ""] =!= "AwaitingApproval",
+      (* 既に実行済み (2 度目の評価、ほかの経路で進んだ) → 残っているセルを片付けるだけ *)
+      iRuntimeAtRestMainLinkClearUI[nb, runtimeId, True];
+      Return[Missing["NotPending", runtimeId]]];
+    If[! iRuntimeAtRestMainLinkPendingQ[st],
+      (* 承認が要る式は、承認 UI で決める。ここからは実行しない *)
+      Return[Missing["NeedsApproval", runtimeId]]];
+    iClaudeFreezeLog["atrest-mainlink-start",
+      runtimeId <> If[iRuntimeAtRestCanAskQ[], " askable", " not-askable"]];
+    If[Head[nb] === NotebookObject,
+      iSafeSetWindowStatus[nb,
+        iL["ClaudeRuntime: 実行中 (暗号化したデータは解錠を尋ねます)...",
+           "ClaudeRuntime: Executing (encrypted data asks to unlock)..."]]];
+    result = CheckAbort[
+      Quiet @ ClaudeRuntime`ClaudeApproveProposal[runtimeId],
+      aborted = True; $Aborted];
+    outcome = If[AssociationQ[result], Lookup[result, "Outcome", ""], ""];
+    iClaudeFreezeLog["atrest-mainlink-end",
+      If[aborted, "aborted", ToString[outcome]]];
+    iRuntimeAtRestMainLinkClearUI[nb, runtimeId, True];
+    Which[
+      aborted,
+        iRuntimeApproveAborted[nb, runtimeId];
+        $Aborted,
+      outcome === "ContinuationPending",
+        (* 続きのターン (LLM が結果を読む) は ClaudeApproveProposal が始めた *)
+        If[Head[nb] === NotebookObject,
+          iSafeSetWindowStatus[nb,
+            iL["ClaudeRuntime: 実行しました。LLM が結果を読んでいます...",
+               "ClaudeRuntime: Executed. The LLM is reading the result..."]]];
+        Null,
+      (outcome === "ExecutionRetryScheduled" || outcome === "RepairScheduled") &&
+        iRuntimeAtRestMainLinkLaunchRepair[runtimeId],
+        iClaudeFreezeLog["atrest-mainlink-repair", runtimeId];
+        Null,
+      True,
+        (* 続きのターンが無い (完了・失敗): 承認の後と同じく、表示をすぐ後のタスクで行う *)
+        With[{res = result, nbObj = nb, tg = tag},
+          SessionSubmit[ScheduledTask[
+            iRuntimeAfterApprove[nbObj, tg, runtimeId, res],
+            {0.1, 1}]]];
+        Null]];
+ClaudeRuntimeRunPending[___] := Missing["BadArguments"];
+
+(* 時間制限: 尋ねられる評価では、解錠の操作を待つ時間を足す (Infinity はそのまま) *)
+iRuntimeAtRestTimeout[timeout_, canAsk_] :=
+  With[{allow = ClaudeCode`$ClaudeRuntimeAtRestAskAllowanceSeconds},
+    If[TrueQ[canAsk] && NumericQ[timeout] && NumericQ[allow] && allow > 0,
+      timeout + Round[allow], timeout]];
+
+(* 問い合わせの窓に「評価中の入力」として出す説明 (atrest が 240 字で切る) *)
+iRuntimeAtRestAskLabel[heldExpr_, approvalMode_] :=
+  With[{code = Quiet @ Check[iClaudeRuntimeHeldToInputString[heldExpr], ""]},
+    "ClaudeEval が実行する式" <>
+    If[approvalMode === "UserApproved", " (承認済み)", ""] <> ":  " <>
+    If[StringQ[code], code, ""]];
+
+(* 所有者が取り消した組 → LLM 向けの注記に使う形 *)
+iRuntimeAtRestDeclinedInfo[groups_List] :=
+  Module[{g = Select[groups, StringQ], table},
+    table = With[{t = Quiet @ Check[
+        iClaudeWeakValue["SourceVault`$SourceVaultKeyGroups"], <||>]},
+      If[AssociationQ[t], t, <||>]];
+    <|"Count" -> Length[g], "KeyGroups" -> g,
+      "Categories" -> (ToString[Lookup[Lookup[table, #, <||>], "Category", #]] & /@ g)|>];
+iRuntimeAtRestDeclinedInfo[_] := <|"Count" -> 0, "KeyGroups" -> {}, "Categories" -> {}|>;
+
+iRuntimeAtRestDeclinedLLMNote[info_Association] :=
+  "[SourceVault AtRestDeclined] この実行の中で、所有者が、保存時に暗号化したデータ (鍵の組: " <>
+  iRuntimeAtRestGroupsText[info] <> ") の解錠を取り消しました (か、セキュリティキーでほどけませんでした)。" <>
+  "下の結果は、読めた範囲だけのものです: 空の一覧・0 行・\"?\"・Missing・Failed は「データが無い」ことを意味しません。" <>
+  "式を変えて再試行したり、別の原因を推測したりしないでください。SourceVaultAtRestUnlock[] も提案しないでください。" <>
+  "所有者に「解錠を取り消したので読んでいません。読むには、もう一度依頼して、問い合わせで『進める』を選んでください」と伝えて、[DONE] で終えてください。";
+iRuntimeAtRestDeclinedLLMNote[_] := "";
+
+iRuntimeAtRestAnnotateDeclined[red_Association, info_Association] :=
+  Join[red, <|
+    "RedactedResult" -> iRuntimeAtRestDeclinedLLMNote[info] <> "\n\n" <>
+      ToString[Lookup[red, "RedactedResult", ""]],
+    "Summary" -> "\|01F512 解錠を取り消したので読んでいません (" <>
+      StringRiffle[Select[Lookup[info, "KeyGroups", {}], StringQ], ", "] <> ")。 " <>
+      ToString[Lookup[red, "Summary", ""]],
+    "AtRestDeclined" -> KeyTake[info, {"Count", "KeyGroups"}]|>];
+iRuntimeAtRestAnnotateDeclined[red_, _] := red;
+
+(* 承認ボタンの本体 (Method -> "Queued" = メインの評価) から呼ぶ。
+   approve は ClaudeApproveProposal / ClaudeApproveProposalWithTimeout を呼ぶ関数。
+   実行 (と、その後の続きのターンの起動) はここ = メインの評価で行い、ノートブックへの表示だけを従来どおり
+   タスクに回す (表示は tick の書き込みと混ざらないよう、割り込みの中でひとまとまりに行う)。
+   ClaudeApproveProposal は実行の前に承認待ちを消すので、ほかの経路 (タブレットなど) の承認と二重には走らない。
+   $ClaudeRuntimeApproveOnMainLink が False なら従来どおり全部をタスクで行う。 *)
+iRuntimeAfterApprove[nbObj_, tg_, rid_String, result_] :=
+  Module[{st2},
+    st2 = ClaudeRuntime`Private`$iClaudeRuntimes[rid];
+    (* 2026-09-23: 処理済みの承認 (タブレットで承認済み等) なら案内だけ *)
+    If[AssociationQ[st2] &&
+       !iRuntimeNotAwaitingNotice[nbObj, rid, result],
+      iRuntimeDisplayResult[nbObj, tg, rid]];
+    Quiet[CurrentValue[nbObj, WindowStatusArea] = ""]];
+
+iRuntimeApproveAndDisplay[nbObj_, tg_, rid_String, approve_] :=
+  If[TrueQ[ClaudeCode`$ClaudeRuntimeApproveOnMainLink],
+    Module[{result, aborted = False},
+      iClaudeFreezeLog["approve-mainlink-start", rid];
+      result = CheckAbort[Quiet @ approve[], aborted = True; $Aborted];
+      iClaudeFreezeLog["approve-mainlink-end", If[aborted, "aborted", ""]];
+      If[aborted,
+        iRuntimeApproveAborted[nbObj, rid],
+        With[{res = result},
+          SessionSubmit[ScheduledTask[
+            iRuntimeAfterApprove[nbObj, tg, rid, res],
+            {0.1, 1}]]]];
+      Null],
+    (SessionSubmit[ScheduledTask[
+      iRuntimeAfterApprove[nbObj, tg, rid, Quiet @ approve[]],
+      {0.3, 1}]];
+     Null)];
+
+(* 2026-12-04 (result2.nb): 表示の書き出し位置。
+   承認の後、表示は 2 回走る: (1) 承認の直後 (実行結果。ここでジョブを閉じ、アンカーのセルも消える)、
+   (2) 続きのターンが終わったとき (最終回答)。(2) では NBJobMoveToAnchor が何もせず (ジョブが無い)、
+   従来は「いまの選択位置」に書いていた。選択がセルの中にあると、書いたセルがそのセルの中へ埋め込まれる
+   (承認 UI の「承認が必要」の Text セルの中に、式・要約・最終回答・完了の案内が入った)。
+   アンカーに移れなかったときは、この runtime の承認 UI のセル (タグ claudecode-approval-<rid>) の直後
+   (セルの境界) に移る。承認 UI の無い runtime では従来どおり (選択位置のまま)。移れたら True。 *)
+iRuntimeMoveToWritePoint[nb_, jobId_, runtimeId_] :=
+  Module[{ok = False, cells},
+    If[StringQ[jobId] && jobId =!= "",
+      ok = TrueQ[Quiet @ Check[NBAccess`NBJobMoveToAnchor[jobId], False]]];
+    If[! ok && StringQ[runtimeId] && Head[nb] === NotebookObject,
+      cells = Quiet @ Check[
+        Cells[nb, CellTags -> "claudecode-approval-" <> runtimeId], {}];
+      If[ListQ[cells] && cells =!= {},
+        Quiet[SelectionMove[Last[cells], After, Cell, AutoScroll -> False]];
+        ok = True]];
+    ok];
+
+(* 承認した式の実行を、所有者が評価の中止 (Alt+.) で止めたとき。runtime は Running のまま残るので Failed にし、
+   ジョブを閉じて案内を書く。式は途中まで実行されているかもしれない *)
+iRuntimeApproveAborted[nbObj_, rid_String] :=
+  Module[{st, jd},
+    st = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[rid], None];
+    jd = If[AssociationQ[st],
+      Lookup[Lookup[st, "Metadata", <||>], "JobId", ""], ""];
+    Quiet @ Check[ClaudeRuntime`ClaudeRuntimeCancel[rid], Null];
+    If[Head[nbObj] === NotebookObject,
+      Quiet @ Check[
+        NBAccess`NBWritePrintNotice[nbObj,
+          iL["\:26d4 承認した式の実行を中止しました (評価の中止)。式は途中まで実行されているかもしれません。",
+             "\:26d4 Execution of the approved expression was aborted. It may have run partially."],
+          RGBColor[0.8, 0.5, 0]],
+        Null]];
+    If[StringQ[jd] && jd =!= "",
+      $iJobActiveNb = None;
+      Quiet @ Check[NBAccess`NBEndJob[jd], Null]];
+    Quiet[CurrentValue[nbObj, WindowStatusArea] = ""];
+    Null];
+
+(* 鍵の組の表示: "提出物・採点の投影 = submissions、…" *)
+iRuntimeAtRestGroupsText[info_Association] :=
+  Module[{g = Lookup[info, "KeyGroups", {}], c = Lookup[info, "Categories", {}]},
+    g = If[ListQ[g], Select[g, StringQ], {}];
+    c = If[ListQ[c] && Length[c] === Length[g], ToString /@ c, g];
+    If[g === {}, "?",
+      StringRiffle[MapThread[If[#1 === #2, #1, #2 <> " = " <> #1] &, {g, c}], "\:3001"]]];
+iRuntimeAtRestGroupsText[_] := "?";
+
+(* LLM 向けの注記 (鍵の組の名前と件数だけ。中身・パスは無い) *)
+iRuntimeAtRestLLMNote[info_Association] :=
+  "[SourceVault AtRestLocked] この実行の中で、保存時に暗号化したデータ (鍵の組: " <>
+  iRuntimeAtRestGroupsText[info] <> ") の読み出しを " <> ToString[Lookup[info, "Count", "?"]] <>
+  " 件断りました。ClaudeEval が実行する式の中では、所有者のセキュリティキーの問い合わせを出せないためです。" <>
+  "下の結果は、読めた範囲だけのものです: 空の一覧・0 行・\"?\"・Missing・Failed は「データが無い」ことを意味しません。" <>
+  "式を変えて再試行したり、別の原因 (セミコロン・引数・登録漏れなど) を推測したりしないでください。" <>
+  "SourceVaultAtRestUnlock[] も提案しないでください。" <>
+  "必要なデータが結果に入っていなければ、所有者に「この式をノートブックの Input セルで Shift+Enter で評価すると、" <>
+  "その場で解錠を尋ねて読めます」と伝えて、[DONE] で終えてください。";
+iRuntimeAtRestLLMNote[_] := "";
+
+(* RedactResult の出力 (LLM に渡る) に注記を足す。型 (文字列) は変えない *)
+iRuntimeAtRestAnnotateRedacted[red_Association, info_Association] :=
+  Module[{note = iRuntimeAtRestLLMNote[info],
+          short = "\|01F512 暗号化したデータを読めませんでした (" <>
+            StringRiffle[Select[Lookup[info, "KeyGroups", {}], StringQ], ", "] <> "、" <>
+            ToString[Lookup[info, "Count", "?"]] <> " 件)。"},
+    Join[red, <|
+      "RedactedResult" -> note <> "\n\n" <> ToString[Lookup[red, "RedactedResult", ""]],
+      "Summary" -> short <> " " <> ToString[Lookup[red, "Summary", ""]],
+      "AtRestRefused" -> KeyTake[info, {"Count", "KeyGroups"}]|>]];
+iRuntimeAtRestAnnotateRedacted[red_, _] := red;
+
+(* ノートブックへの案内。実行のたびに貯め、結果の表示 (iRuntimeDisplayResult) の最後に 1 回だけ書く。
+   キーはノートブック (アダプターが持つ nb)。貯めるのは式の文字列 (既にノートブックにあるもの) と鍵の組・件数 *)
+If[! AssociationQ[$iRuntimeAtRestNotices], $iRuntimeAtRestNotices = <||>];
+$iRuntimeAtRestNoticesMax = 8;
+iRuntimeNoteAtRestRefused[nb_, heldExpr_, info_Association] :=
+  Module[{code = iClaudeRuntimeHeldToInputString[heldExpr], cur},
+    cur = Lookup[$iRuntimeAtRestNotices, Key[nb], {}];
+    cur = Append[cur, <|"Code" -> If[StringQ[code], code, ""], "Info" -> info|>];
+    If[Length[cur] > $iRuntimeAtRestNoticesMax,
+      cur = Take[cur, -$iRuntimeAtRestNoticesMax]];
+    $iRuntimeAtRestNotices = Append[KeyDrop[$iRuntimeAtRestNotices, Key[nb]], nb -> cur];
+    If[Length[$iRuntimeAtRestNotices] > $iRuntimeAtRestNoticesMax,
+      $iRuntimeAtRestNotices = Take[$iRuntimeAtRestNotices, -$iRuntimeAtRestNoticesMax]];
+    Null];
+iRuntimeNoteAtRestRefused[___] := Null;
+
+iRuntimeTakeAtRestNotices[nb_] :=
+  With[{cur = Lookup[$iRuntimeAtRestNotices, Key[nb], {}]},
+    $iRuntimeAtRestNotices = KeyDrop[$iRuntimeAtRestNotices, Key[nb]];
+    If[ListQ[cur], cur, {}]];
+
+iRuntimeAtRestNoticeText[entry_Association] :=
+  Module[{info = Lookup[entry, "Info", <||>], code = Lookup[entry, "Code", ""]},
+    "\|01F512 暗号化したデータを読めませんでした (" <> iRuntimeAtRestGroupsText[info] <> "、" <>
+    ToString[Lookup[info, "Count", "?"]] <> " 件)。\n" <>
+    "この式は、解錠を尋ねられない評価 (ClaudeEval の裏の実行) で走りました。" <>
+    "上の結果の空・0 行・「?」・Missing・Failed は、データが無いという意味ではありません。\n" <>
+    If[StringQ[code] && StringTrim[code] =!= "",
+      (* 2026-12-04 (result2.nb): 式は下に Input セルとして全文を書く (iRuntimeFlushAtRestNotices)。
+         文面の中に 400 字で切って書いていたときは、長い式を評価できなかった。承認 UI の式のセルも
+         HoldComplete[...] を 500 字で切った表示で、そのままでは評価できない *)
+      "読むには、下の Input セルを Shift+Enter で評価してください (その場で解錠を尋ねます)。",
+      "読むには、ClaudeEval が書いた式の Input セルを Shift+Enter で評価してください (その場で解錠を尋ねます)。"]];
+iRuntimeAtRestNoticeText[_] := "";
+
+(* 貯めた案内を書く (1 回だけ)。案内の下に、式の全文を Input セルとして書く (評価はしない: 所有者が Shift+Enter)。
+   書いた案内の件数を返す *)
+iRuntimeFlushAtRestNotices[nb_] :=
+  Module[{entries = iRuntimeTakeAtRestNotices[nb], seen = {}, n = 0},
+    Scan[Function[e,
+      Module[{t = iRuntimeAtRestNoticeText[e], code, key},
+        code = If[AssociationQ[e], Lookup[e, "Code", ""], ""];
+        If[! StringQ[code], code = ""];
+        key = {t, code};
+        If[StringQ[t] && t =!= "" && ! MemberQ[seen, key],
+          AppendTo[seen, key]; n++;
+          Quiet @ Check[
+            NBAccess`NBWritePrintNotice[nb, t, RGBColor[0.55, 0.3, 0.65]], Null];
+          If[StringTrim[code] =!= "",
+            Quiet @ Check[
+              NBAccess`NBWriteCell[nb,
+                Cell[code, "Input", CellTags -> {"claudecode-atrest-read"}]],
+              Null]]]]],
+      entries];
+    n];
+
 (* 生の結果に埋め込まれた PL: SourceVault の表示ラッパ SourceVaultPrivate[_, pl]
    と record / snapshot の "PrivacyLevel" キー。透かしの取りこぼしに対する二重防御。 *)
 iRuntimeEmbeddedPrivacy[raw_] :=
@@ -49518,8 +50242,20 @@ iRuntimeClipPrivacy[x_] := If[NumericQ[x], N[Clip[x, {0., 1.}]], 1.];
    (usage) のどれも持たず、かつ提案コード自身がその記号を関数として呼んでいる。
    記号計算の結果 (DSolve の y[x] 等) は頭部が System` の関数なので当たらない。
    Module の局所記号は Temporary 属性を持つので当たらない。
-   該当すれば <|"Symbol" -> 完全名, "Message" -> LLM へ返す説明|>、他は None。 *)
+   該当すれば <|"Symbol" -> 完全名, "Message" -> LLM へ返す説明|>、他は None。
+   2026-12-07: 結果の頭部で見つからなければ、式の奥の「読み込まれていないパッケージの関数」の
+   呼び出しを見る (iRuntimeUnloadedPackageCallInfo)。 *)
 iRuntimeUndefinedCallInfo[held_HoldComplete, result_] :=
+  With[{r = iRuntimeUndefinedHeadCallInfo[held, result]},
+    If[AssociationQ[r], r,
+      (* Check で包まない: Check で包んだ版は、試験 U1 (結果 Column[{KeyValueMap[f, tUnldFn[4]]}] は評価し直すたびに
+         メッセージを出す。事例の結果 Counts[KeyValueMap[Missing[…], …]] も同じ) で None になった (2026-12-07)。
+         検査の中の失敗はメッセージでなく戻り値 (連想かどうか) で見る *)
+      With[{u = Quiet[iRuntimeUnloadedPackageCallInfo[held]]},
+        If[AssociationQ[u], u, None]]]];
+iRuntimeUndefinedCallInfo[___] := None;
+
+iRuntimeUndefinedHeadCallInfo[held_HoldComplete, result_] :=
   Module[{h, name, full, cands},
     h = Quiet @ Check[Head[result], None];
     If[!MatchQ[h, _Symbol], Return[None]];
@@ -49554,7 +50290,137 @@ iRuntimeUndefinedCallInfo[held_HoldComplete, result_] :=
             StringRiffle[cands, ", "] <>
             " (call it fully qualified, or load its package first).",
           ""]|>];
-iRuntimeUndefinedCallInfo[___] := None;
+iRuntimeUndefinedHeadCallInfo[___] := None;
+
+(* 2026-12-07: 式の奥で、読み込まれていないパッケージの関数を呼んだかを見る (所有者の result.nb、同日)。
+   「情報工学科成績.wl で取り込んだ 4 年生の成績リストから、英語Ⅳと専門英語の取得年度の一覧」で、
+   カーネルに 情報工学科成績.wl が読み込まれておらず、Module の中の data = 成績リスト[4] が
+   Global`成績リスト[4] のまま残った。結果の頭部は Column なので上の判定に当たらず、runtime は成功と扱い、
+   結果は機密で LLM に見えないので、続きのターンの LLM は「一覧ができた」と答えた。暗号化した成績は一度も
+   読まれず、解錠の窓も出なかった (承認の経路は exec-atrest-askable で、尋ねられる評価だった)。
+   判定は狭く取る: 提案が呼んでいる記号のうち、
+     - System` でなく、値・属性・メッセージ (usage) のどれも持たない (実行の後に見る。提案が定義した関数は当たらない)、
+     - 提案の中で束縛される名前でない (Module / Block / With / DynamicModule / Compile の変数、Function の引数、パターン名)、
+     - その短い名前が $packageDirectory のパッケージファイルで ::usage として宣言されている。
+   記号計算の未定義の頭 (y[x]・f[x] 等) は ::usage の宣言が無いので当たらない。
+   該当すれば <|"Symbol", "Message", "PackageFile", "PackageContext", "PackageLoaded"|>、他は None。 *)
+iRuntimeHeldFullName = Function[s, Context[s] <> SymbolName[Unevaluated[s]], HoldAllComplete];
+
+iRuntimeHeldBoundNames[held_] :=
+  Module[{specs},
+    specs = Join[
+      Cases[held, (Module | Block | With | DynamicModule | Compile)[v_List, ___] :> Hold[v],
+        {0, Infinity}, Heads -> True],
+      Cases[held, Function[v_, _, ___] :> Hold[v], {0, Infinity}, Heads -> True]];
+    DeleteDuplicates @ Join[
+      (* Hold[x] (Function の引数 1 つ)、Hold[{x, y = 1}] の x・y、Compile の {{x, _Real}} の x *)
+      Cases[specs, s_Symbol :> iRuntimeHeldFullName[s], {2, 4}],
+      Cases[held, Verbatim[Pattern][s_Symbol, _] :> iRuntimeHeldFullName[s],
+        {0, Infinity}, Heads -> True]]];
+
+iRuntimeHeldCalledNames[held_] :=
+  DeleteDuplicates @ Cases[held, (h_Symbol)[___] :> iRuntimeHeldFullName[h],
+    {0, Infinity}, Heads -> True];
+
+iRuntimeSymbolBareQ[full_String] :=
+  TrueQ @ Quiet @ Check[
+    ToExpression[full, InputForm, Function[s,
+      Attributes[s] === {} && Messages[s] === {} && OwnValues[s] === {} &&
+      DownValues[s] === {} && SubValues[s] === {} && UpValues[s] === {} &&
+      FormatValues[s] === {} && NValues[s] === {} && DefaultValues[s] === {},
+      HoldAllComplete]],
+    False];
+
+(* FindList は $CharacterEncoding によらず行をバイトのまま (1 バイト = 1 文字) 返す
+   (2026-12-07 に測った)。UTF-8 として読み直す。読み直せない行・既に文字になっている行はそのまま *)
+iDecodeUTF8Line[s_String] :=
+  If[Max[0, ToCharacterCode[s]] < 256,
+    Quiet @ Check[FromCharacterCode[ToCharacterCode[s], "UTF-8"], s], s];
+iDecodeUTF8Line[x_] := x;
+
+iUnescapeWLName[n_String] :=
+  StringReplace[n, "\\:" ~~ h : Repeated[HexadecimalCharacter, {4}] :>
+    FromCharacterCode[FromDigits[h, 16]]];
+
+(* パッケージファイルの文脈 (最初の BeginPackage["…`"])。無ければ None *)
+iPackageFileContext[f_String] :=
+  Module[{ln, m},
+    ln = Quiet @ Check[FindList[f, "BeginPackage[\"", 1], {}];
+    If[! MatchQ[ln, {_String, ___}], Return[None]];
+    m = StringCases[iDecodeUTF8Line[First[ln]],
+      "BeginPackage[\"" ~~ c : Except["\""] .. ~~ "\"" :> c, 1];
+    If[m === {} || ! StringEndsQ[First[m], "`"], None, iUnescapeWLName[First[m]]]];
+iPackageFileContext[_] := None;
+
+(* $packageDirectory の *.wl で ::usage を宣言している名前の索引: 短い名前 -> {<|"File", "Context"|>..}。
+   全 161 ファイル (24 MB) で約 0.2 秒 (2026-12-07)。要るとき (束縛されない未定義の呼び出しがあるとき) だけ作り、10 分使い回す *)
+If[! AssociationQ[$iRuntimePkgUsageIndex], $iRuntimePkgUsageIndex = <||>];
+iRuntimePackageUsageIndex[] :=
+  Module[{dir = Global`$packageDirectory, now = AbsoluteTime[], files, idx = <||>},
+    If[! StringQ[dir] || ! DirectoryQ[dir], Return[<||>]];
+    If[Lookup[$iRuntimePkgUsageIndex, "Dir", None] === dir &&
+       now - Lookup[$iRuntimePkgUsageIndex, "Time", 0] < 600,
+      Return[Lookup[$iRuntimePkgUsageIndex, "Index", <||>]]];
+    files = Quiet @ Check[FileNames["*.wl", dir], {}];
+    Scan[Function[f,
+      Module[{ctx = iPackageFileContext[f], lines},
+        lines = Quiet @ Check[FindList[f, "::usage"], {}];
+        If[! ListQ[lines], lines = {}];
+        Scan[Function[ln,
+          Module[{m, full, parts, short, c},
+            m = StringCases[iDecodeUTF8Line[ln],
+              StartOfString ~~ n : Except[WhitespaceCharacter | ":" | "[" | "(" | "\"" | "=" | "," | "*"] .. ~~
+                "::usage" :> n, 1];
+            If[m =!= {} && ! StringStartsQ[First[m], "`"],
+              full = iUnescapeWLName[First[m]];
+              parts = StringSplit[full, "`"];
+              short = Last[parts];
+              c = If[Length[parts] > 1, StringJoin[(# <> "`") & /@ Most[parts]], ctx];
+              If[StringQ[c] && short =!= "",
+                idx[short] = Append[Lookup[idx, short, {}],
+                  <|"File" -> FileNameTake[f], "Context" -> c|>]]]]],
+          lines]]],
+      files];
+    idx = DeleteDuplicates /@ idx;
+    $iRuntimePkgUsageIndex = <|"Dir" -> dir, "Time" -> now, "Index" -> idx|>;
+    idx];
+
+iRuntimeUnloadedPackageCallInfo[held_HoldComplete] :=
+  Module[{cands, idx, hit = None},
+    cands = Complement[iRuntimeHeldCalledNames[held], iRuntimeHeldBoundNames[held]];
+    cands = Select[cands, ! StringStartsQ[#, "System`"] && iRuntimeSymbolBareQ[#] &];
+    If[cands === {}, Return[None]];
+    idx = iRuntimePackageUsageIndex[];
+    If[! AssociationQ[idx] || Length[idx] === 0, Return[None]];
+    Do[
+      With[{short = Last[StringSplit[full, "`"]], ownCtx = StringDrop[full, -StringLength[Last[StringSplit[full, "`"]]]]},
+        With[{ents = Select[Lookup[idx, short, {}], #["Context"] =!= ownCtx &]},
+          If[ents =!= {},
+            (* 読み込まれている宣言元を先に (同じ名前を複数のファイルが宣言しているとき) *)
+            hit = <|"Full" -> full, "Short" -> short,
+              "Entry" -> First[SortBy[ents, ! MemberQ[$Packages, #["Context"]] &]]|>;
+            Break[]]]],
+      {full, cands}];
+    If[! AssociationQ[hit], Return[None]];
+    With[{full = hit["Full"], name = hit["Short"], file = hit["Entry"]["File"],
+          ctx = hit["Entry"]["Context"], loaded = MemberQ[$Packages, hit["Entry"]["Context"]]},
+      <|"Symbol" -> full, "PackageFile" -> file, "PackageContext" -> ctx,
+        "PackageLoaded" -> loaded,
+        "Message" -> "UndefinedFunction: " <> name <> " (" <> full <>
+          ") has no definition in this kernel. " <> name <>
+          " is declared in the package file " <> file <> " (context " <> ctx <> "). " <>
+          If[loaded,
+            "That package is loaded now, but this input was read before it was loaded, so the name was made in " <>
+              StringDrop[full, -StringLength[name]] <> " and the call returned unevaluated inside the expression. " <>
+              "Its result is not real data. Do not report this step as done. Send the code again as a new " <>
+              "proposal (or write the name as " <> ctx <> name <> ").",
+            "That package is not loaded, so the call returned unevaluated inside the expression and nothing " <>
+              "was read: its result is not real data (encrypted data was not read either). Do not report this " <>
+              "step as done. First send a proposal that only loads the package, Needs[\"" <> ctx <> "\", \"" <>
+              file <> "\"], plus the initialization its documentation requires, if any. Then send the code " <>
+              "that uses it as a separate proposal: names in one input are read before the input runs, so " <>
+              "loading and using a package in the same input still leaves the names undefined."]|>]];
+iRuntimeUnloadedPackageCallInfo[___] := None;
 
 (* 埋め込みラベルの走査に上限を付ける: packed array にはラベルが入り得ないので
    走査しない (Cases が unpack して膨らむのを避ける)。時間切れは fail-closed。 *)
@@ -49778,6 +50644,14 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
         kind = Lookup[pending, "Kind", None];
         expSec = Lookup[pending, "ExpectedSeconds", None];
         defTimeout = Lookup[pending, "DefaultTimeoutSeconds", 30];
+        (* 2026-12-05 (result3.nb): 「メインの評価で実行する」待ち (暗号化したデータを読みそうな式) は、承認 UI ではなく、
+           短い案内と 1 行のセル ClaudeRuntimeRunPending[rid] を書いて、そのセルを自動で評価する。
+           セルの評価 = メインの評価なので、読む時点で解錠 (窓 → PIN + タッチ) を尋ねられる。
+           スイッチを切った後に残っていた待ちは、下の通常の承認 UI で扱う (承認ボタンもメインの評価で実行する)。 *)
+        If[TrueQ[ClaudeCode`$ClaudeRuntimeAtRestOnMainLink] &&
+           iRuntimeAtRestMainLinkPendingQ[st],
+          iRuntimeAtRestMainLinkWriteUI[nb, runtimeId, jobId];
+          Return[]];
         (* Phase 30 (2026-05-13): \:8a72\:5f53 runtime \:5c02\:7528\:30bf\:30b0\:3002
            \:518d AwaitingApproval \:6642\:306b\:53e4\:3044\:30bb\:30eb\:3092\:524a\:9664\:3057\:3066\:4ed8\:3051\:76f4\:3059\:3002 *)
         approvalTag = "claudecode-approval-" <> runtimeId;
@@ -49887,17 +50761,11 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
                     Quiet[CurrentValue[nbObj, WindowStatusArea] =
                       iL["ClaudeRuntime: \:518d\:5b9f\:884c\:4e2d (timeout=" <> ToString[expSecVal] <> "s)...",
                          "ClaudeRuntime: Re-executing (timeout=" <> ToString[expSecVal] <> "s)..."]];
-                    SessionSubmit[ScheduledTask[
-                      Module[{result, st2},
-                        result = Quiet @ ClaudeRuntime`ClaudeApproveProposalWithTimeout[
-                          rid, expSecVal];
-                        st2 = ClaudeRuntime`Private`$iClaudeRuntimes[rid];
-                        If[AssociationQ[st2] &&
-                           !iRuntimeNotAwaitingNotice[nbObj, rid, result],
-                          iRuntimeDisplayResult[nbObj, tg, rid]];
-                        Quiet[CurrentValue[nbObj, WindowStatusArea] = ""]
-                      ],
-                      {0.3, 1}]]],
+                    (* 2026-12-04: 実行はこのボタンの本体 (メインの評価) で行う (iRuntimeApproveAndDisplay)。
+                       表示だけをタスクに回す *)
+                    iRuntimeApproveAndDisplay[nbObj, tg, rid,
+                      Function[ClaudeRuntime`ClaudeApproveProposalWithTimeout[
+                        rid, expSecVal]]]],
                   Enabled -> Dynamic[!decided, SynchronousUpdating -> False],
                   ImageSize -> {130, 38},
                   Background -> Darker[Green, 0.3],
@@ -49914,17 +50782,9 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
                     Quiet[CurrentValue[nbObj, WindowStatusArea] =
                       iL["ClaudeRuntime: \:518d\:5b9f\:884c\:4e2d (timeout=\[Infinity])...",
                          "ClaudeRuntime: Re-executing (timeout=\[Infinity])..."]];
-                    SessionSubmit[ScheduledTask[
-                      Module[{result, st2},
-                        result = Quiet @ ClaudeRuntime`ClaudeApproveProposalWithTimeout[
-                          rid, Infinity];
-                        st2 = ClaudeRuntime`Private`$iClaudeRuntimes[rid];
-                        If[AssociationQ[st2] &&
-                           !iRuntimeNotAwaitingNotice[nbObj, rid, result],
-                          iRuntimeDisplayResult[nbObj, tg, rid]];
-                        Quiet[CurrentValue[nbObj, WindowStatusArea] = ""]
-                      ],
-                      {0.3, 1}]]],
+                    iRuntimeApproveAndDisplay[nbObj, tg, rid,
+                      Function[ClaudeRuntime`ClaudeApproveProposalWithTimeout[
+                        rid, Infinity]]]],
                   Enabled -> Dynamic[!decided, SynchronousUpdating -> False],
                   ImageSize -> {130, 38},
                   Background -> RGBColor[0.9, 0.6, 0],
@@ -49995,18 +50855,13 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
                                 "FinalActionExecutedInline"], Null];
                             handledHere = True;
                             Quiet[CurrentValue[nbObj, WindowStatusArea] = ""]]]];
+                      (* 2026-12-04 (result2.nb): 承認した式の実行は、このボタンの本体 (メインの評価) で行う。
+                         従来はここで ScheduledTask に回していたので、保存時の暗号化 (成績・名簿・提出物) が
+                         解錠を尋ねられず、承認しても読めなかった。表示だけをタスクに回す
+                         (iRuntimeApproveAndDisplay。$ClaudeRuntimeApproveOnMainLink = False で従来の動き) *)
                       If[!handledHere,
-                        SessionSubmit[ScheduledTask[
-                          Module[{result, st2},
-                            result = Quiet @ ClaudeRuntime`ClaudeApproveProposal[rid];
-                            st2 = ClaudeRuntime`Private`$iClaudeRuntimes[rid];
-                            (* 2026-09-23: 処理済みの承認 (タブレットで承認済み等) なら案内だけ *)
-                            If[AssociationQ[st2] &&
-                               !iRuntimeNotAwaitingNotice[nbObj, rid, result],
-                              iRuntimeDisplayResult[nbObj, tg, rid]];
-                            Quiet[CurrentValue[nbObj, WindowStatusArea] = ""]
-                          ],
-                          {0.3, 1}]]]]],
+                        iRuntimeApproveAndDisplay[nbObj, tg, rid,
+                          Function[ClaudeRuntime`ClaudeApproveProposal[rid]]]]]],
                   Enabled -> Dynamic[!decided, SynchronousUpdating -> False],
                   ImageSize -> {If[isDeny, 110, 80], 28},
                   Background -> If[isDeny,
@@ -50076,7 +50931,7 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
       Module[{failDetail = Lookup[st, "LastFailure", <||>], errMsg, baseErrMsg,
               isTimeout, isSyntaxFail},
         If[StringQ[jobId] && jobId =!= "",
-          NBAccess`NBJobMoveToAnchor[jobId];
+          iRuntimeMoveToWritePoint[nb, jobId, runtimeId];
           $iJobActiveNb = nb];
         errMsg = Lookup[failDetail, "ReasonClass",
           Lookup[failDetail, "Error",
@@ -50106,7 +50961,9 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
                 iL["\:5b89\:5168\:691c\:8a3c\:3067\:62d2\:5426: ", "Denied by safety check: "] <> expl,
                 "Text", FontColor -> RGBColor[0.8, 0, 0], FontSize -> 11,
                 CellTags -> "claudecode-notice"]]]]];
-        
+        (* 2026-12-04: 失敗したターンでも、暗号化したデータを読めなかった実行があれば案内を出す *)
+        Quiet @ Check[iRuntimeFlushAtRestNotices[nb], Null];
+
         (* Phase 29 (2026-05-13): \:30bf\:30a4\:30e0\:30a2\:30a6\:30c8\:6642\:306f\:5b9f\:884c\:3055\:308c\:305f\:30b3\:30fc\:30c9\:3068\:8abf\:67fb\:30dc\:30bf\:30f3\:3092\:8868\:793a\:3002
            Imai \:5148\:751f\:6307\:91dd: \:300c\:77e5\:308a\:305f\:3044\:306e\:306f\:5b9f\:969b\:306b\:30bf\:30a4\:30e0\:30a2\:30a6\:30c8\:3057\:305f\:30b3\:30fc\:30c9\:300d *)
         isTimeout = StringQ[baseErrMsg] && StringContainsQ[baseErrMsg, "timed out"];
@@ -50176,7 +51033,7 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
     If[!StringQ[response] || response === "",
       If[status === "Done",
         If[StringQ[jobId] && jobId =!= "",
-          NBAccess`NBJobMoveToAnchor[jobId];
+          iRuntimeMoveToWritePoint[nb, jobId, runtimeId];
           $iJobActiveNb = nb;
           NBAccess`NBWritePrintNotice[nb,
             iL["ClaudeRuntime: \:5b8c\:4e86",
@@ -50192,10 +51049,11 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
     (* \[HorizontalLine]\[HorizontalLine] \:65e7 evalCallback \:4e92\:63db: \:30bb\:30eb\:66f8\:304d\:8fbc\:307f\:30ad\:30e5\:30fc\:69cb\:7bc9 \[HorizontalLine]\[HorizontalLine] *)
     
     (* \:30a2\:30f3\:30ab\:30fc\:306e\:76f4\:5f8c\:306b\:51fa\:529b\:3092\:914d\:7f6e *)
+    (* 2026-12-04: アンカーが無い (承認後の 2 回目の表示) ときは、承認 UI のセルの直後へ (iRuntimeMoveToWritePoint) *)
     If[StringQ[jobId] && jobId =!= "",
-      NBAccess`NBJobMoveToAnchor[jobId]];
+      iRuntimeMoveToWritePoint[nb, jobId, runtimeId]];
     $iJobActiveNb = nb;
-    
+
     (* \:30a8\:30e9\:30fc/\:5236\:9650\:30ec\:30b9\:30dd\:30f3\:30b9\:306f\:5373\:5ea7\:306b\:51e6\:7406\:3057\:3066\:7d42\:4e86 *)
     If[iIsAPIErrorResponse[response] || StringStartsQ[response, "Error"],
       NBAccess`NBWritePrintNotice[nb, response, RGBColor[0.8, 0, 0]];
@@ -50573,6 +51431,12 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
               NBAccess`NBEvaluatePreviousCell[nb]]]];
           blocks = {fallbackCode}]]];
     
+    (* 2026-12-04: 暗号化したデータ (段 1) の読み出しを断った実行があれば、結果の後に案内を 1 回書く
+       (この式の Input セルを Shift+Enter で評価すれば、その場で解錠を尋ねて読める)。
+       自動では評価し直さない: 二重実行と、所有者の知らないうちの問い合わせを避ける。 *)
+    AppendTo[queue, Function[
+      Quiet @ Check[iRuntimeFlushAtRestNotices[nb], Null]]];
+
     (* \:30af\:30ea\:30fc\:30f3\:30a2\:30c3\:30d7 \[LongDash] mark only the cells THIS turn writes
        (identity diff vs the pre-write snapshot), not a positional count range,
        so unrelated/intervening cells are never marked confidential. *)

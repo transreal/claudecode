@@ -138,7 +138,7 @@ ClaudeEval の詳細ログ。
 
 ### $ClaudeEvalNaturalDispatch
 型: Boolean, 初期値: True
-自然言語ディスパッチの有効フラグ。True のとき、ClaudeEval["..."] のタスク文字列が定型パターンにマッチしたら LLM を経由せず SourceVault の高レベル API を直接呼ぶ。False で完全スキップし全タスクを従来の LLM 経路に流す。
+自然言語ディスパッチの有効フラグ。True のとき、ClaudeEval["..."] のタスク文字列が定型パターンにマッチしたら LLM を経由せず SourceVault の高レベル API を直接呼ぶ。False で完全スキップし全タスクを従来の LLM 経路に流す。予定・新着メール・概要の更新の語は、SourceVault がロード済みなら SourceVaultPromptRequestQ が True のとき (その依頼そのもののとき) だけマッチとして扱う (2026-12-02)。
 
 ### $ClaudeEvalNaturalVerbose
 型: Boolean, 初期値: False
@@ -1343,6 +1343,12 @@ Status が "AwaitingApproval" のランタイムに対して承認/拒否ダイ�
 ### ClaudeRuntimeDecide[...]
 承認ゲート付きランタイムの提案に対する承認/拒否判断を行う public シンボル (ClaudeApproveProposal の非ダイアログ版。引数詳細はソース側 usage を参照)。
 
+### ClaudeRuntimeRunPending[runtimeId] → Null | Missing[reason, runtimeId] | $Aborted
+ClaudeEval が「メインの評価で実行する」として待たせている式 (暗号化したデータ (SourceVault_atrest の段 1: 成績・名簿・提出物) を読みそうな式) を、今の評価で実行する。ClaudeEval が 1 行のセル `ClaudeCode`ClaudeRuntimeRunPending["rid"]` をノートブックに書いて自動で評価する (始まらないときは、そのセルを Shift+Enter)。セルの評価はメインの評価なので、暗号化したデータは読む時点で解錠 (窓 → PIN + タッチ) を尋ねる。
+承認の代わりにはならない: 承認が要る式 (承認 UI の出ている runtime) は実行しない。待ちからの実行は UserApproved にならず、元の判定 Permit のまま実行され、別カーネルへも回されない。
+戻り値: Null (実行した) | Missing["NotPending" | "NeedsApproval" | "NoRuntime", runtimeId] | $Aborted (評価の中止)。
+関連設定 (ClaudeCode` 文脈): $ClaudeRuntimeAtRestOnMainLink (初期値 True。False で従来どおり tick で実行し案内のみ)、$ClaudeRuntimeAtRestMainLinkLevel (初期値 0.95。機密ヘッドのこのレベル以上を使う式が対象)、$ClaudeRuntimeApproveOnMainLink (初期値 True。承認ボタンの実行をメインの評価で行う。False で従来の ScheduledTask)、$ClaudeRuntimeAtRestAskAllowanceSeconds (初期値 120。尋ねられる評価で解錠操作の待ち時間を時間制限に足す。0 で足さない)。
+
 ### ClaudeRuntimeSnapshot[runtimeId]
 ランタイム状態のスナップショットを保存する。
 → String (スナップショット id)
@@ -1426,9 +1432,9 @@ ClaudeEval の文字列タスクを、旧来の自然言語ディスパッチよ
 ## ポーリング・スケジューリング
 
 ### ClaudeRegisterPollingTick[key, tickFn, opts]
-$iSharedPollingTask の各 tick で呼ばれる tickFn を key で登録する。共有ポーリングタスクが未起動なら自動起動する。tickFn の評価中はプリエンプティブなタスクとして扱われ、その中から呼んだ ClaudeQuerySync は進捗表示などの FE 往復を省く (2026-11-06)。"RunInline" -> True の処理は、FE が応答可能かを確認してから実行し、塞がっていれば延期する。確認は仕事のある処理がある回だけ行い、結果は同じ回の中で使い回す (2026-11-28)。
+$iSharedPollingTask の各 tick で呼ばれる tickFn を key で登録する。共有ポーリングタスクが未起動なら自動起動する。tickFn の評価中はプリエンプティブなタスクとして扱われ、その中から呼んだ ClaudeQuerySync は進捗表示などの FE 往復を省く (2026-11-06)。"RunInline" -> True の処理は、FE が応答可能かを確認してから実行し、塞がっていれば延期する。確認は仕事のある処理がある回だけ行い、結果は同じ回の中で使い回す (2026-11-28)。"DueFn" は RunInline でない処理 (tick インスタンスで回る処理) にも効き、False の回はインスタンスを起こさない (2026-12-08)。"UsesFE" -> False の処理は、tick インスタンスが FE probe とボタン hold の確認を行わずに回る。
 → Association (<|"Status"->"Registered", "Key"->key|>)
-Options: "Phase" -> "external" (デバッグラベル), "Caller" -> "External" (呼び出し元識別子), "Priority" -> 0, "Suppressible" -> False (True で ClaudeBeginHighPriority 中はスキップされる), "RunInline" -> False, "DueFn" -> None (RunInline の処理で、この回に仕事があるかをカーネルだけで返す引数なしの関数。FE に触れてはならない。False を返した回は FE に問い合わせず tickFn も呼ばない。None・失敗・時間切れ (既定 2 秒)・False 以外の戻り値では毎回どおり実行する)
+Options: "Phase" -> "external" (デバッグラベル), "Caller" -> "External" (呼び出し元識別子), "Priority" -> 0, "Suppressible" -> False (True で ClaudeBeginHighPriority 中はスキップされる), "RunInline" -> False, "DueFn" -> None (この回に仕事があるかをカーネルだけで返す引数なしの関数。FE に触れてはならない。False を返した回は FE に問い合わせず tickFn も呼ばない。RunInline でない処理にも効く。None・失敗・時間切れ (既定 2 秒)・False 以外の戻り値では毎回どおり実行する), "UsesFE" -> True (False: tickFn は FE に触らない。tick インスタンスは FE probe を送らずに回す)
 
 ### ClaudeUnregisterPollingTick[key]
 登録済みの polling tick entry を解除する。全 entry が消えると次の tick で task が自動停止する。
