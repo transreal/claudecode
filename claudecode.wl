@@ -26076,7 +26076,7 @@ iGuessTargetFunctions[prompt_String, allFuncNames_List, sourceCode_String] :=
          "iConfidentialCellEpilog", "iEnsureCellEpilog", "iInstallCellEpilog",
          "iCellUsesConfidentialSymbol", "iExtractCellVarNames",
          "iExtractCellAssignedNames", "iMarkSelectedConfidential",
-         "iUnmarkSelectedConfidential", "iScanAndReport",
+         "iUnmarkSelectedConfidential", "iDeclareSelectedTier", "iScanAndReport",
          "iShowConfidentialVars", "iIsConfidentialCell",
          "$confidentialSymbols"},
       {"\:30d1\:30ec\:30c3\:30c8", "Palette", "palette"} ->
@@ -35103,6 +35103,75 @@ iUnmarkSelectedConfidential[] :=
       (* \:4f9d\:5b58\:95a2\:4fc2\:3092\:518d\:8a55\:4fa1\:3057\:3066\:4f1d\:642c *)
       ScanConfidentialCells[nb]]
   ];
+
+(* 2026-12-12 (文書 16 の 11.40 節): パレットの段のボタン (段 1 PL 1.0・段 2 PL 0.9・段 3 PL 0.5・公開 PL 0.0)。
+   選んだセルを SourceVault`SourceVaultNBEncDeclare で宣言する。段はノートの保管先で決まる (Dropbox のノートでは、ボタンの名前の段):
+   段 1 はセキュリティキーの鍵、段 2 は OS の鍵で、その場で暗号化する (先に確認の窓)。段 3・公開は平文のまま、出どころ Declared の印だけ。
+   旧いボタンの機密の変数の登録は、宣言の結果で引き継ぐ:
+     - 暗号化した・暗号化できずに印を付けた・PL 0.5 を超える印を付けたセル: 変数を機密の変数に登録し、前の解除の印 (declassified) を外す (旧い「機密マーク」)。
+       変数の名前は宣言の前に読む (暗号化したあとは読めない)。
+     - PL 0.5 以下の印を付けたセル: 変数の登録を外し、解除の印を付ける (旧い「機密解除」。走査が次の出力も解除のままにする)。
+   Confidential[] で宣言したセルは下げない (旧いボタンと同じ窓)。暗号化したセル (置物) は替えない (宣言が AlreadyEncrypted を返す) *)
+iDeclareSelectedTier[pl_?NumericQ] :=
+  Module[{nbAndIdxs, nb, idxs, explicit, names, dep, r, res, up, down},
+    nbAndIdxs = iSelectedCellIndices[];
+    nb = nbAndIdxs[[1]];
+    idxs = nbAndIdxs[[2]];
+    If[Head[nb] =!= NotebookObject, Return[$Failed]];
+    If[Length[DownValues[SourceVault`SourceVaultNBEncDeclare]] === 0,
+      MessageDialog[iL["SourceVault (セルの暗号化) が読み込まれていないので、秘匿のボタンは使えません。",
+        "SourceVault (cell encryption) is not loaded."]];
+      Return[$Failed]];
+    If[pl <= 0.5,
+      explicit = Select[idxs, TrueQ[Quiet @ NBAccess`NBCellGetTaggingRule[nb, #, {"claudecode", "explicitConfidential"}]] &];
+      If[explicit =!= {},
+        MessageDialog[iL[
+          "\[WarningSign] Confidential[] で宣言したセル (" <> ToString[Length[explicit]] <> " 個) は、秘匿 3・公開に下げられません。",
+          "\[WarningSign] Cells declared with Confidential[] cannot be lowered."]];
+        idxs = Complement[idxs, explicit];
+        If[idxs === {}, Return[$Failed]]]];
+    names = AssociationMap[Replace[Quiet @ NBAccess`NBCellExtractVarNames[nb, #], Except[{___String}] -> {}] &, idxs];
+    dep = AssociationMap[TrueQ[Quiet @ NBAccess`NBCellGetTaggingRule[nb, #, {"claudecode", "dependent"}]] &, idxs];
+    r = SourceVault`SourceVaultNBEncDeclare[nb, idxs, "PrivacyLevel" -> pl, "Confirm" -> True, "Notify" -> True];
+    If[! AssociationQ[r] || ! ListQ[Lookup[r, "Cells", None]], Return[r]];
+    res = Select[r["Cells"], AssociationQ[#] && IntegerQ[Lookup[#, "CellIdx", None]] && StringQ[Lookup[#, "Result", None]] &];
+    (* 置物に替えたセル (Sealed) の TaggingRules は宣言が書いた形のまま残す (ここでは書き換えない) *)
+    If[pl > 0.5,
+      up = Lookup[Select[res, MemberQ[{"Sealed", "NotEncrypted", "Marked"}, #Result] &], "CellIdx", {}];
+      Scan[iRegisterConfidentialVars[Lookup[names, #, {}]] &, up];
+      Scan[Quiet @ NBAccess`NBCellSetTaggingRule[nb, #, {"claudecode", "declassified"}, Inherited] &,
+        Lookup[Select[res, MemberQ[{"NotEncrypted", "Marked"}, #Result] &], "CellIdx", {}]];
+      If[up =!= {}, Quiet @ iEnsureCellEpilog[nb]],
+      (* PL 0.5 以下で印を付けたセル。保存していないノートでは段 2 で暗号化されることもある: 置物は機密の印を持つので、
+         その変数は走査が機密のまま扱う (ここでは外さない) *)
+      down = Lookup[Select[res, #Result === "Marked" &], "CellIdx", {}];
+      Scan[iUnregisterConfidentialVars[Lookup[names, #, {}]] &, down];
+      Scan[Function[i,
+          Quiet @ NBAccess`NBCellSetTaggingRule[nb, i, {"claudecode", "declassified"}, If[TrueQ[dep[i]], "dependent", "direct"]];
+          Quiet @ NBAccess`NBCellSetTaggingRule[nb, i, {"claudecode", "dependent"}, Inherited]],
+        down]];
+    (* 依存の印を付け直す (旧いボタンと同じ) *)
+    Quiet @ ScanConfidentialCells[nb];
+    r
+  ];
+
+(* パレットの秘匿のボタン 1 つ (幅 54 の 2 列)。ポインタを載せると、何をするかが出る。
+   ボタンの文字は「秘匿1」など (2026-12-13 所有者: 「段」は変なので「秘匿」に。文書 16 の 11.40 節の段 1〜3 と同じもの) *)
+iClaudePaletteTierButton[k_Integer] :=
+  With[{spec = Lookup[<|
+      1 -> {1.0, iL["秘匿1 1.0", "T1 1.0"], RGBColor[0.75, 0.15, 0.15],
+        iL["秘匿 1 (PL 1.0): 選んだセルを、その場でセキュリティキーの鍵で暗号化します。", "Tier 1 (PL 1.0): encrypt the selected cells with the security-key key."]},
+      2 -> {0.9, iL["秘匿2 0.9", "T2 0.9"], RGBColor[0.85, 0.45, 0.10],
+        iL["秘匿 2 (PL 0.9): 選んだセルを、その場で OS の鍵で暗号化します (Dropbox のノート)。開くときにセキュリティキーは要りません。",
+          "Tier 2 (PL 0.9): encrypt the selected cells with the OS key (Dropbox notebooks)."]},
+      3 -> {0.5, iL["秘匿3 0.5", "T3 0.5"], RGBColor[0.25, 0.55, 0.30],
+        iL["秘匿 3 (PL 0.5): 選んだセルを平文のまま PL 0.5 にします (Dropbox のノート)。赤い機密の印は外れます。",
+          "Tier 3 (PL 0.5): keep the selected cells in plain text with PL 0.5 (Dropbox notebooks)."]},
+      0 -> {0.0, iL["公開 0.0", "Public"], RGBColor[0.50, 0.50, 0.50],
+        iL["公開 (PL 0.0): 選んだセルを平文のまま PL 0 にし、機密の印と変数の機密の登録を外します。",
+          "Public (PL 0.0): plain text, PL 0; removes confidential marks and variable registrations."]}|>, k]},
+    With[{pl = spec[[1]]},
+      Tooltip[iClaudePaletteButton2[spec[[2]], spec[[3]], iDeclareSelectedTier[pl]], spec[[4]]]]];
 iScanAndReport[] :=
   Module[{n, nb},
     nb = Quiet[InputNotebook[]];
@@ -38113,12 +38182,9 @@ ShowClaudePalette[] := (
 
       (* \[HorizontalLine]\[HorizontalLine] \:6a5f\:5bc6\:30bb\:30eb\:7ba1\:7406 \[HorizontalLine]\[HorizontalLine] *)
       Style[iL[" \:6a5f\:5bc6\:30bb\:30eb", " Confidential"], Bold, 8, GrayLevel[0.3]],
-      iClaudePaletteButton[iL["\[WarningSign] \:6a5f\:5bc6\:30de\:30fc\:30af", "\[WarningSign] Mark"],
-        RGBColor[0.75, 0.15, 0.15],
-        iMarkSelectedConfidential[]],
-      iClaudePaletteButton[iL["\[CircleTimes] \:6a5f\:5bc6\:89e3\:9664", "\[CircleTimes] Unmark"],
-        RGBColor[0.45, 0.55, 0.45],
-        iUnmarkSelectedConfidential[]],
+      (* 2026-12-12 (文書 16 の 11.40 節): 旧い「機密マーク」「機密解除」を、保管の段の 4 つのボタンに替えた *)
+      iClaudePaletteButtonRow[iClaudePaletteTierButton[1], iClaudePaletteTierButton[2]],
+      iClaudePaletteButtonRow[iClaudePaletteTierButton[3], iClaudePaletteTierButton[0]],
       iClaudePaletteButton[iL["\[RightTriangle] \:30b9\:30ad\:30e3\:30f3", "\[RightTriangle] Scan"],
         RGBColor[0.4, 0.4, 0.65],
         iScanAndReport[]],
