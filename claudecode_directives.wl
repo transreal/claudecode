@@ -637,6 +637,53 @@ $ClaudeModelCapabilities = <|
   |>,
 
   (* \[HorizontalLine] OpenAI API \:76f4\:63a5 (\:8ab2\:91d1\:3042\:308a\:3001\:5c06\:6765\:7121\:6599\:30d7\:30e9\:30f3\:5bfe\:5fdc\:6642\:306b Paid -> False \:306e entry \:8ffd\:52a0\:3082\:53ef\:80fd) \[HorizontalLine] *)
+  (* 2026-12-20: GPT-6 generation. gpt-5-mini / gpt-5-nano were shut down by
+     OpenAI on 2026-12-11; the older entries stay only so that notebooks that
+     still name them keep resolving. *)
+  {"openai", "gpt-6.3-astra"} -> <|
+    "DirectiveLevel"   -> "Standard",
+    "ContextWindow"    -> 128000,
+    "Class"            -> "Heavy-Cloud",
+    "DefaultMode"      -> "Summary",
+    "Strengths"        -> {"Code", "Reasoning", "JSON", "ToolUse"},
+    "PreserveThinking" -> True,
+    "Provider"         -> "openai",
+    "Paid"             -> True
+  |>,
+
+  {"openai", "gpt-6.2-sol"} -> <|
+    "DirectiveLevel"   -> "Standard",
+    "ContextWindow"    -> 128000,
+    "Class"            -> "Heavy-Cloud",
+    "DefaultMode"      -> "Summary",
+    "Strengths"        -> {"Code", "Reasoning", "JSON", "ToolUse"},
+    "PreserveThinking" -> True,
+    "Provider"         -> "openai",
+    "Paid"             -> True
+  |>,
+
+  {"openai", "gpt-6.1-terra"} -> <|
+    "DirectiveLevel"   -> "Standard",
+    "ContextWindow"    -> 128000,
+    "Class"            -> "Mid-Cloud",
+    "DefaultMode"      -> "Summary",
+    "Strengths"        -> {"Code", "Reasoning", "JSON", "Multimodal"},
+    "PreserveThinking" -> False,
+    "Provider"         -> "openai",
+    "Paid"             -> True
+  |>,
+
+  {"openai", "gpt-6-luna"} -> <|
+    "DirectiveLevel"   -> "Full",
+    "ContextWindow"    -> 128000,
+    "Class"            -> "Light-Cloud",
+    "DefaultMode"      -> "Summary",
+    "Strengths"        -> {"Search", "Triage"},
+    "PreserveThinking" -> False,
+    "Provider"         -> "openai",
+    "Paid"             -> True
+  |>,
+
   {"openai", "gpt-5.5"} -> <|
     "DirectiveLevel"   -> "Standard",
     "ContextWindow"    -> 128000,
@@ -752,6 +799,16 @@ $ClaudeModelCapabilities = <|
     "PreserveThinking" -> True,
     "Provider"         -> "anthropic",
     "Paid"             -> True
+  |>,
+  {"chatgptcodex", "gpt-6.3-astra"} -> <|
+    "DirectiveLevel"   -> "Standard",
+    "ContextWindow"    -> 200000,
+    "Class"            -> "Heavy-Cloud",
+    "DefaultMode"      -> "Summary",
+    "Strengths"        -> {"Code", "Reasoning", "JSON", "ToolUse"},
+    "PreserveThinking" -> True,
+    "Provider"         -> "chatgptcodex",
+    "Paid"             -> False
   |>,
   {"chatgptcodex", "gpt-5.6-sol"} -> <|
     "DirectiveLevel"   -> "Standard",

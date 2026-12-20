@@ -228,9 +228,9 @@ Claude Code が利用できない場合のバックアップとして、他の L
 ```mathematica
 (* フォールバックモデルの設定例 *)
 $ClaudeFallbackModels = {
-  {"chatgptcodex", "gpt-5.6-sol"},
+  {"chatgptcodex", "gpt-6.3-astra"},
   {"anthropic", "claude-opus-5"},
-  {"openai", "gpt-5.5"},
+  {"openai", "gpt-6.3-astra"},
   {"zai", "glm-5.2"},
   {"kimi", "kimi-k3"}
 }
@@ -693,7 +693,7 @@ SourceVaultListModels["chatgptcodex"]
 ClaudeResolveModel["chatgptcodex", "code-heavy"]
 ```
 
-claudecode のパレットで provider を `ChatGPTCodex` に切り替えると、`M:` ボタンのモデル候補はこの SourceVault レジストリから取得されます。SourceVault をロードしていない場合や、レジストリ更新前は、最小限のフォールバック候補（`Automatic`、`gpt-5.6-sol`）のみが表示されます。
+claudecode のパレットで provider を `ChatGPTCodex` に切り替えると、`M:` ボタンのモデル候補はこの SourceVault レジストリから取得されます。SourceVault をロードしていない場合や、レジストリ更新前は、最小限のフォールバック候補（`Automatic`、`gpt-6.3-astra`）のみが表示されます。
 
 `Automatic` を選ぶと Codex CLI の既定モデルが使われます（`config.toml` の `model` キーを省略）。具体的なモデルを選ぶと、そのモデル名が Codex 実行時の設定に反映されます。
 
@@ -708,7 +708,7 @@ claudecode のパレットで provider を `ChatGPTCodex` に切り替えると�
 $ClaudeAdvisaryModel = {"chatgptcodex", "Automatic"}
 
 (* 具体的なモデルを指定する場合 *)
-$ClaudeAdvisaryModel = {"chatgptcodex", "gpt-5.6-sol"}
+$ClaudeAdvisaryModel = {"chatgptcodex", "gpt-6.3-astra"}
 ```
 
 `$ClaudeAdvisaryModel` を明示的に設定しない場合、ワークフロー実行時に `{"chatgptcodex", "Automatic"}` が自動的に使用されます。なお、ベア文字列 `"chatgptcodex"` も後方互換のため引き続き受け付けます。
@@ -1840,7 +1840,7 @@ jobId = CreateImplementationWorkflow["myProcessor",
 (* モデルをジョブ単位でオーバーライドする場合 *)
 jobId = CreateImplementationWorkflow["myProcessor", specText,
   "ClaudeModel"    -> {"claudecode", "claude-opus-5"},
-  "AdvisaryModel"  -> {"chatgptcodex", "gpt-5.6-sol"},
+  "AdvisaryModel"  -> {"chatgptcodex", "gpt-6.3-astra"},
   "MaxRounds"      -> 5]
 ```
 

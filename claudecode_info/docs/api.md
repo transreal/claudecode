@@ -6,7 +6,7 @@ LLM 呼び出しに使うモデル指定。{provider, modelName} タプル形式
 ### $ClaudeAdvisaryModel
 型: {String, String} | String, 初期値: {"chatgptcodex", "Automatic"}
 アドバイザリー役のモデル指定 ($ClaudeModel と同形式)。役割は文脈で反転する: 仕様生成ワークフローでは本変数がドラフター役、$ClaudeModel がレビュアー役。仕様実装ワークフロー (CreateImplementationWorkflow) では本変数が検証役、$ClaudeModel が実装役。Automatic ("chatgptcodex" のデフォルト第二要素) は Codex CLI 自身の既定モデルを使う。bare provider string "chatgptcodex" も受け付ける。単純な代入はカーネルセッション限りで、カーネル再起動で既定値にリセットされ、仕様ワークフローは無言で codex に戻ってしまう。永続化するには SourceVault のインテントマップを使う: SourceVaultSetModelIntent["$ClaudeAdvisaryModel", {"claudecode", "code-heavy"}] (インテント指定) または {"claudecode", "claude-opus-5"} (固定モデルID指定)、いずれもディスクに永続化されロード時ごとに再適用される。手動セッション代入はこの永続化レイヤーによって上書きされない。
-例: {"chatgptcodex", "gpt-5.5"}
+例: {"chatgptcodex", "gpt-6.3-astra"}
 
 ### $ClaudeUltraEnabled
 型: Boolean, 初期値: False
@@ -43,10 +43,10 @@ OpenAI / ChatGPT Codex CLI の作業ディレクトリ。$ChatgptWorkingDirector
 
 ### $ClaudeAccessibleDirs
 型: List, 初期値: {$packageDirectory}
-Claude Code に Read 許可する追加ディレクトリリスト。iPrepareClaudeProjectDirectory が一時 settings.json に Read 許可を注入する。ノートブックの TaggingRules に NBSetAccessibleDirs で永続化可能。$packageDirectory 配下以外の新規ディレクトリは初回使用時にダイアログで許可を確認する ("Allow"/"Deny" の2択、TaggingRules "claudeDirPermissions" に "read"/"denied" として永続化、$packageDirectory・$ClaudeWorkingDirectory 配下は自動許可)。
+Claude Code に Read 許可する追加ディレクトリリスト。iPrepareClaudeProjectDirectory が一時 settings.json に Read 許可を注入する。ノートブックの TaggingRules に NBSetAccessibleDirs で永続化可能。$packageDirectory 配下以外の新規ディレクトリは初回使用時にダイアログで許可を確認する ("Allow"/"Deny" の2択、TaggingRules "claudeDirPermissions" に "read"/"denied" として永続化、$packageDirectory・$ClaudeWorkingDirectory 配下は自動許可)。モデルの提案コードがこの変数・$ClaudeWorkingDirectory・$packageDirectory に代入するときは、Module の中でも承認が要る (NBAccess`$NBApprovalSetSymbols)。所有者がセルに直接書く式には掛からない。
 
 ### $ClaudeFallbackModels
-型: List, 初期値: {{"chatgptcodex","gpt-5.6-sol"},{"anthropic","claude-opus-5"},{"openai","gpt-5.5"}}
+型: List, 初期値: {{"chatgptcodex","gpt-6.3-astra"},{"anthropic","claude-opus-5"},{"openai","gpt-6.3-astra"}}
 フォールバックモデル優先順位。各要素は {"provider", "modelName"} または {"provider", "modelName", "url"}。NBAccess`NBSetFallbackModels に自動同期される。
 
 ### $ClaudeMDPath
@@ -179,6 +179,21 @@ ShowClaudePalette の標準 (非秘密) Provider サイクルに出す provider 
 型: List | All, 初期値: {"lmstudio"}
 ShowClaudePalette の秘密モデル ($ClaudePrivateModel) 側 Provider サイクルに出す provider の登録簿 (2026-08-30 追加、$ClaudePaletteProviders と対になる)。秘密データ処理用なのでプライバシーレベル 1.0 のローカル provider のみが対象。freetoken / llamacpp は opt-in (常駐サーバーを起こしたくない環境があるため)。既存値があればロード時に上書きしない。
 例: $ClaudePalettePrivateProviders = {"lmstudio", "llamacpp"};
+
+### $ClaudeAllowTraining
+型: Automatic | False, 初期値: Automatic
+入力 (プロンプト・添付) を、モデルの学習に使われうる経路で送ってよいか (2026-12-20 追加)。Automatic はノートブックごとの設定 (パレットの「学習:」の行。TaggingRules "claudecode" -> "paletteAllowTraining"、既定は許可 = 従来どおり) に従う。False はこのカーネルでは常に許さず、パレットの行を固定表示にする (環境変数 CLAUDECODE_ALLOW_TRAINING=0 でも同じ。仕様生成などの子カーネルにも引き継ぐ)。
+許さないとき、claudecode は契約ログインではなく ANTHROPIC_API_KEY、chatgptcodex は ChatGPT ログインではなく OPENAI_API_KEY で CLI を動かす (商用規約・従量課金)。キーは NBGetAPIKey で取得し、起動の瞬間だけ環境変数で渡す (ファイルには書かない)。契約ログイン情報の無い設定フォルダ ($ClaudeWorkingDirectory/claude_apikey_config、Codex は実行ごとの CODEX_HOME) を使うので、キーが無効でも契約ログインでは送られない。キーが無い・課金 API が禁止・ヘッドレス実行のときは送らずにエラーを返す。自動フォールバックの候補からも学習に使われうるモデルを外す。利用制限と認証切れは経路ごとに分けて扱う: API キー経路の claudecode の制限は ClaudeRateLimitStatus["anthropic"] 側に記録し、契約ログインの制限・認証切れでは止まらない。
+対象外: iMakeBat を使わず CLI を直接起動する他パッケージ (SourceVault_issues の codex exec、ResoLoop_builder の claude --print)。ClaudeOrchestrator と PDFIndex の CLI 呼び出しは、許さない設定のとき送らずにエラーになる。
+
+### $ClaudeTrainingPolicy
+型: Association, 初期値: <||>
+provider ごとの学習利用の扱いを上書きする。値は "NotUsed" か "Possible"。組み込みの値 (2026-12-20 に各社の規約で確認): anthropic / openai / zai は "NotUsed"、claudecode / chatgptcodex (契約ログイン) と kimi、表に無い provider は "Possible"。公式以外の URL を指定した anthropic / openai / zai (GLM Coding Plan の URL を含む) も "Possible"。ローカル provider は常に "NotUsed"。
+例: $ClaudeTrainingPolicy = <|"claudecode" -> "NotUsed"|>; (* Team / Enterprise の契約で使う場合 *)
+
+### ClaudeTrainingStatus[] / ClaudeTrainingStatus["provider"] / ClaudeTrainingStatus[{"provider", "model", "url"}]
+現在の (または指定した) モデルについて、入力が学習に使われうるかと切り替えの可否を返す。
+→ Association: "Status" は "NotUsed" / "Possible" / "Blocked" (許さない設定だが代わりの経路が無く、送信しない)、"Switchable" は切り替えられるとき True、ほかに "Provider", "Reason"
 
 ### $ClaudeCLIMCPServers
 型: Association, 初期値: <||>
@@ -1452,14 +1467,15 @@ Options: NBAccess`NBEnqueueFinalAction のオプションを継承
 ## パレット・UI
 
 ### ShowClaudePalette[]
-Claude Code コントロールパレットを表示する。Provider 選択 (循環)、Model 選択 (現プロバイダーの候補列を循環)、Effort、Fallback、有料 API 許可、$ClaudeLLMBreakpoint トグル ("BreakPtr")、$ClaudePaletteServiceControls 登録サービスコントロール等を含む。Provider サイクル (2026-08-30 改訂): 標準サイクルは $ClaudePaletteProviders 登録簿の順 (既定 {"claudecode","chatgptcodex","anthropic","openai"})、秘密モデル (Privacy) 側は $ClaudePalettePrivateProviders (既定 {"lmstudio"}) に従う。zai/kimi/freetoken/llamacpp などそれ以外の provider は登録簿に未登録だと候補に出ない — API キー未設定の課金 provider や、選択した瞬間にローカル推論サーバーを起動してしまう provider を誤って回さないための変更で、必要な環境では localInit 等で明示登録する ($ClaudePaletteProviders / $ClaudePalettePrivateProviders に All を指定すると既知の全 provider に戻せる)。マシン別排他 ($ClaudeLocalLLMProvider / $ClaudeMachineLocalLLMProvider、2026-09-08) が有効な場合、自機の localhost を指す指定外のローカル provider (lmstudio/llamacpp/freetoken) はさらに P: / 秘密 P: の循環候補から消える (LAN 上の別機を指す接続は対象外)。zai は z.ai GLM シリーズ (glm-5.2/glm-5.1/glm-5/glm-5-turbo/glm-4.7/glm-4.6/glm-4.5-air/glm-4.5)。kimi は Moonshot AI Kimi シリーズ (kimi-k3/kimi-k2.7-code/kimi-k2.7-code-highspeed/kimi-k2.6)。freetoken は VRAM 超え MoE 用のローカル推論サーバー枠 (既定 base URL は $ClaudeFreeTokenBaseURL、候補モデル一覧は未確認)。llamacpp はローカル llama.cpp (llama-server) 経由のプロバイダー枠 (既定 base URL は $ClaudeLlamaCppBaseURL、候補モデル一覧は未確認、--api-key-file 認証が必要)。claudecode/anthropic の既定モデルは SourceVault の ClaudeResolveModel 経由で動的解決され (SourceVault 未ロード時は静的候補 claude-opus-5/claude-fable-5/claude-sonnet-5/claude-haiku-4-5 にフォールバック)、マイナーバージョンの手動変更不要。openai 候補: gpt-5.5/gpt-5.5-pro/gpt-5-mini/gpt-5-nano。lmstudio 候補: qwen3.8-27b/qwen3.6-27b/qwen3.5-27b/qwen3-coder-30b/gpt-oss-120b (LM Studio 到達可能ならロード済みモデル一覧が優先、SourceVault カタログ、静的リストの順にフォールバック)。chatgptcodex は Automatic を既定とし SourceVault の候補列を優先使用する (静的フォールバックは Automatic/gpt-5.6-sol)。パレットの選択操作は $ClaudeModel に {provider, modelName} タプルを反映する (パッケージロード直後、未操作時の $ClaudeModel は "" で Claude Code CLI 自身の既定モデルを使う)。有料 API 許可はノートブック単位で TaggingRules ("claudecode" -> "paidAPIAllowed") に永続化され、既定は禁止 (新規ノートブックでは Inherited 扱いから自動的に False に解決される)。
+Claude Code コントロールパレットを表示する。Provider 選択 (循環)、Model 選択 (現プロバイダーの候補列を循環)、Effort、学習利用の表示と切り替え (「学習:」。切り替えられるのは claudecode / chatgptcodex で課金 API 許可と API キー登録があるときだけで、ほかは灰色の状態表示。$ClaudeAllowTraining を参照)、Fallback、有料 API 許可、$ClaudeLLMBreakpoint トグル ("BreakPtr")、$ClaudePaletteServiceControls 登録サービスコントロール等を含む。Provider サイクル (2026-08-30 改訂): 標準サイクルは $ClaudePaletteProviders 登録簿の順 (既定 {"claudecode","chatgptcodex","anthropic","openai"})、秘密モデル (Privacy) 側は $ClaudePalettePrivateProviders (既定 {"lmstudio"}) に従う。zai/kimi/freetoken/llamacpp などそれ以外の provider は登録簿に未登録だと候補に出ない — API キー未設定の課金 provider や、選択した瞬間にローカル推論サーバーを起動してしまう provider を誤って回さないための変更で、必要な環境では localInit 等で明示登録する ($ClaudePaletteProviders / $ClaudePalettePrivateProviders に All を指定すると既知の全 provider に戻せる)。マシン別排他 ($ClaudeLocalLLMProvider / $ClaudeMachineLocalLLMProvider、2026-09-08) が有効な場合、自機の localhost を指す指定外のローカル provider (lmstudio/llamacpp/freetoken) はさらに P: / 秘密 P: の循環候補から消える (LAN 上の別機を指す接続は対象外)。zai は z.ai GLM シリーズ (glm-5.2/glm-5.1/glm-5/glm-5-turbo/glm-4.7/glm-4.6/glm-4.5-air/glm-4.5)。kimi は Moonshot AI Kimi シリーズ (kimi-k3/kimi-k2.7-code/kimi-k2.7-code-highspeed/kimi-k2.6)。freetoken は VRAM 超え MoE 用のローカル推論サーバー枠 (既定 base URL は $ClaudeFreeTokenBaseURL、候補モデル一覧は未確認)。llamacpp はローカル llama.cpp (llama-server) 経由のプロバイダー枠 (既定 base URL は $ClaudeLlamaCppBaseURL、候補モデル一覧は未確認、--api-key-file 認証が必要)。claudecode/anthropic の既定モデルは SourceVault の ClaudeResolveModel 経由で動的解決され (SourceVault 未ロード時は静的候補 claude-opus-5/claude-fable-5/claude-sonnet-5/claude-haiku-4-5 にフォールバック)、マイナーバージョンの手動変更不要。openai 候補: gpt-6.3-astra/gpt-6.2-sol/gpt-6.1-terra/gpt-6-luna。lmstudio 候補: qwen3.8-27b/qwen3.6-27b/qwen3.5-27b/qwen3-coder-30b/gpt-oss-120b (LM Studio 到達可能ならロード済みモデル一覧が優先、SourceVault カタログ、静的リストの順にフォールバック)。chatgptcodex は Automatic を既定とし SourceVault の候補列を優先使用する (静的フォールバックは Automatic/gpt-6.3-astra)。パレットの選択操作は $ClaudeModel に {provider, modelName} タプルを反映する (パッケージロード直後、未操作時の $ClaudeModel は "" で Claude Code CLI 自身の既定モデルを使う)。有料 API 許可はノートブック単位で TaggingRules ("claudecode" -> "paidAPIAllowed") に永続化され、既定は禁止 (新規ノートブックでは Inherited 扱いから自動的に False に解決される)。
 → NotebookObject
 
 ### ShowClaudePalette[] の秘匿ボタン (機密セル管理)
-パレットの「機密セル」欄の旧ボタン「機密マーク」「機密解除」は廃止し、保管の段を選ぶ 4 つのボタン (秘匿1 PL 1.0・秘匿2 PL 0.9・秘匿3 PL 0.5・公開 PL 0.0) に替えた。選択セルを SourceVault`SourceVaultNBEncDeclare で宣言する。SourceVault (セルの暗号化) が未読込のときはダイアログを出して何もしない。
-秘匿1 はセキュリティキーの鍵、秘匿2 は OS の鍵で、その場で暗号化する (先に確認の窓が出る)。秘匿3・公開は平文のまま、出どころ Declared の印だけを付ける。段はノートの保管先で決まる。
+パレットの「機密セル」欄の旧ボタン「機密マーク」「機密解除」は廃止し、PL を選ぶ 5 つのボタン (秘匿1 PL 0.95・ローカル PL 0.6・制限 PL 0.26・要確認 PL 0.1・公開 PL 0.0) に替えた (2026-12-20 改訂。ローカル = ローカルの LLM だけ、制限 = kimi・GLM には渡さず Claude・GPT には渡す、要確認 = どの LLM にも渡せるが確かめずに Web に出してはいけない。公開 = 確かめずに Web に出してよい。PL 0.9 と 0.5 のボタンは無い: 0.9 は送り先も保管も 0.6 と同じになる)。選択セルを SourceVault`SourceVaultNBEncDeclare で宣言する。SourceVault (セルの暗号化) が未読込のときはダイアログを出して何もしない。
+秘匿1 はセキュリティキーの鍵、ローカルは OS の鍵 (見出しは「秘匿 2」) で、その場で暗号化する (先に確認の窓が出る)。制限・要確認・公開は平文のまま、出どころ Declared の印だけを付ける。段は PL とノートの保管先で決まる (平文で置ける上限は、LocalState のノートが 0.94、ほかの場所と保存していないノートが 0.5。2026-12-20 より前は、Dropbox などの外と保存していないノートでは 0 で、制限・要確認も暗号化していた)。暗号化したセルは、ローカルの LLM の文脈にも見出しの 1 行だけが入る。
+ClaudeEval・ClaudeQuery・ContinueEval を書いたセルの PL がモデルの上限 (Claude・GPT・Codex 0.5、kimi・GLM 0.25) を超えると、Model の指定が無ければ $ClaudePrivateModel に切り替え、上限の足りないモデルを指定していれば断って $Failed を返す (2026-12-20: 前は PL 1.0 だけ。ContinueEval と、リスト・セッションを渡す ClaudeEval は PL を見ていなかった)。ContinueEval は、前のランタイムがその PL を扱えるモデルで始まっていれば続け、そうでなければ新しく始める。
 PL 0.5 を超える宣言 (暗号化済み・暗号化できず印のみ・PL 0.5 超の印) は、旧「機密マーク」と同様に変数を機密変数へ登録し、解除の印 (declassified) を外す。PL 0.5 以下の印は、旧「機密解除」と同様に変数の登録を外し、解除の印を付ける。
-Confidential[] で宣言したセルは秘匿3・公開に下げられない (警告を出して対象から除く)。暗号化済みのセルは替えない (宣言が AlreadyEncrypted を返す)。宣言後に ScanConfidentialCells[nb] で依存の印を付け直す。
+Confidential[] で宣言したセルは制限・要確認・公開に下げられない (警告を出して対象から除く)。暗号化済みのセルは替えない (宣言が AlreadyEncrypted を返す)。宣言後に ScanConfidentialCells[nb] で依存の印を付け直す。
 
 ### ClaudeRegisterPaletteServiceControl[spec]
 パレットサービスコントロールを $ClaudePaletteServiceControls に登録する (キーは spec["Id"])。同じ Id を再登録すると置換される。ShowClaudePalette[] を再実行すると反映される。
@@ -1523,12 +1539,15 @@ spec キー: "ConfigFn" -> Function[] (サーバー到達可能時は <|"Url"->.
 例: result = NonConfidential[Mean[secretData]]
 
 ### ScanConfidentialCells[]
-現在のノートブックの機密セルをスキャンして一覧表示する。
-→ Dataset
+ScanConfidentialCells[EvaluationNotebook[]] と同じ。
+→ Integer
 
 ### ScanConfidentialCells[nb]
-指定ノートブック nb の機密セルをスキャンして一覧表示する。明示的に UnmarkConfidential されたセルはスキップされる。
-→ Dataset
+ノートブック nb の全セルを調べて機密変数の表を作り直し、機密の印を付け直す (機密の入力の出力すべて (Output・Print・Message・MSG・Echo) に入力と同じ PL、機密変数に依存する式の出力に依存の印)。明示的に UnmarkConfidential されたセルはスキップされる。付けるのは印だけで、暗号化はしない。暗号化したセル (置物) の印は書き換えない (前の版が緩めた置物の印は、置物の記録に合わせて戻す)。
+→ 依存と判定した入力の数
+
+### ShowClaudePalette[] のスキャンボタン (2026-12-20)
+ScanConfidentialCells で印を付け直したあと、SourceVault`SourceVaultNBEncDeclare[nb, "Marked", "Confirm" -> True, "Notify" -> True] で、機密の印の付いた平文のセル (入力・本文・出力) をまとめて暗号化する。PL 0.95 以上は秘匿1 (セキュリティキーの鍵)、それ未満で保管先の AccessLevel を超えるセルは秘匿2 (OS の鍵)。暗号化の前に数を見せて尋ね、結果を窓で知らせる。SourceVault (セルの暗号化) が未読込なら印だけ付け直し、その旨を知らせる。
 
 ## 編集モード (Edit Modes)
 
@@ -1570,6 +1589,11 @@ SIEM spool (diag-spool, machine-local) の直近 n 件 (既定 40) を新しい�
 → Dataset
 
 ## メール連携補助
+
+### ClaudeSubmitMailJob[HoldComplete[expr], opts]
+expr を別プロセス (wolframscript。SourceVault を読み込む) で評価し、すぐに返る。FE は塞がない。終わるとノートブックに通知を書く。同時に動くのはメール要約のジョブと合わせて 1 本。子プロセスには式の記号を文脈付きで渡す。
+→ Association: "Submitted" -> True|False、ほかに "JobID", "Note", "Error" ("NoSeat" / "StartProcessFailed" / "BadArguments"), "AlreadyRunning"
+Options: "Notebook" -> Automatic (EvaluationNotebook[])、"Label" -> Automatic (通知の見出し)、"OnDone" -> None (HoldComplete[式]: 終わったときにこのカーネルで評価する)、"FollowUp" -> None (HoldComplete[式]: 通知に、その式を入力セルに書いて評価するボタンを付ける)、"DeadlineSeconds" -> 3600 (過ぎると監督が止める)
 
 ### ClaudeGenerateMailSummaries[mbox, n, period]
 mbox の新着メール n 件 (既定 10、period 既定 "Latest"、n に Infinity で新着全件) に派生サマリー (概要/カテゴリ/優先度/〆切) を別プロセス (子 wolframscript) で生成する。FrontEnd は塞がず、完了時に notebook へ通知が出る。内部で SourceVaultMailAddSummaries を実行し done.json を poll する決定的トリガーであり、LLM/プロンプトルーターは経由しない。SourceVault (maildb) 前提の補助関数。

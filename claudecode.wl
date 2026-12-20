@@ -81,11 +81,11 @@ BeginPackage["ClaudeCode`"];
    コードに新しいローカル名を足したらこの一覧にも足すこと
    (test codes/claudecode_public_context_leak_test.wls が検出する)。 *)
 Scan[Symbol["ClaudeCode`PublicSectionLocals`" <> #] &,
-  {"a", "b", "base", "byMachine", "caps", "cur", "currentDirs", "cyc", "d", "dialog",
+  {"a", "allow", "b", "base", "byMachine", "caps", "cur", "currentDirs", "cyc", "d", "dialog",
    "dir", "effURL", "effort", "explicit", "f", "fallback", "fallbackM", "fallbackP",
    "fam", "famLabel", "fromCM", "h", "heavy", "hit", "idx", "intent", "known", "list",
    "live", "m", "machine", "maj", "migrated", "min", "mine", "mn", "ms", "name", "nb",
-   "normDir", "p", "packageName", "parts", "perm", "perms", "pl", "prov", "provider",
+   "normDir", "p", "packageName", "paid", "parts", "perm", "perms", "pl", "prov", "provider",
    "reg", "registry", "res", "s", "safeDirs", "sel", "shortDir", "spec", "sv", "t",
    "tbl", "u", "url", "v", "v2", "vM", "vP", "val", "x"}];
 AppendTo[$ContextPath, "ClaudeCode`PublicSectionLocals`"];
@@ -249,6 +249,7 @@ Quiet[Scan[
    "$ClaudePaletteServiceControls",
    "ClaudeRegisterPaletteServiceControl","ClaudeUnregisterPaletteServiceControl",
    "$ClaudeLLMBreakpoint","ClaudeLLMBreakpointDetail",
+   "$ClaudeAllowTraining","$ClaudeTrainingPolicy","ClaudeTrainingStatus",
    "$ClaudeCLIMCPServers","ClaudeRegisterCLIMCPServer",
    "$LLMGraphMaxConcurrency","$LLMGraphAutoStopThreshold",
    "$LLMGraphDAGStallSeconds","$LLMGraphDAGMaxJobSeconds",
@@ -637,7 +638,7 @@ Acknowledgments::usage =
 
 
 If[!ListQ[$ClaudeFallbackModels],
-  $ClaudeFallbackModels = {{"chatgptcodex","gpt-5.6-sol"},{"anthropic", $iModelOpus}, {"openai", "gpt-5.5"}}];
+  $ClaudeFallbackModels = {{"chatgptcodex","gpt-6.3-astra"},{"anthropic", $iModelOpus}, {"openai", "gpt-6.3-astra"}}];
 
 (* $ClaudeFallbackModels \:3092 NBAccess \:306b\:540c\:671f *)
 iSyncFallbackModelsToNBAccess[] :=
@@ -726,6 +727,25 @@ $iPaletteEffort = "medium";
    既定 "medium" = thinking 有効。"off" のときだけ thinking を切る。 *)
 $iPalettePrivateEffort = "medium";
 $iPaletteFallback = False;
+
+(* 2026-12-20: 入力 (プロンプト・添付) の学習利用を許すか。ノートブックごとに
+   TaggingRules {"claudecode","paletteAllowTraining"} へ保存する (無ければ許可 = 従来どおり)。
+   False のとき claudecode / chatgptcodex は契約ログインではなく API キーで送る (iTraining* 参照)。
+   再読み込みで緩まないよう、既にある値は残す。
+   $iTrainingByNotebook はノートごとの控え (Allow / Paid)。tick の中では FE に聞けないので、
+   パレットの読み書きと評価の入口で控えておき、起動時はこれだけを見る。
+   $iTrainingCurrent は最後に控えた値で、ノートブックが分からない起動経路が使う。 *)
+If[!BooleanQ[$iPaletteAllowTraining], $iPaletteAllowTraining = True];
+If[!AssociationQ[$iTrainingByNotebook], $iTrainingByNotebook = <||>];
+If[!AssociationQ[$iTrainingCurrent],
+  $iTrainingCurrent = <|"Allow" -> True, "Paid" -> False|>];
+iTrainingRemember[nb_NotebookObject, allow_, paid_] := (
+  $iTrainingCurrent = <|"Allow" -> (allow =!= False), "Paid" -> TrueQ[paid]|>;
+  $iTrainingByNotebook = Append[KeyDrop[$iTrainingByNotebook, {nb}], nb -> $iTrainingCurrent];
+  If[Length[$iTrainingByNotebook] > 200,
+    $iTrainingByNotebook = Take[$iTrainingByNotebook, -200]];
+  $iTrainingCurrent);
+iTrainingRemember[___] := Null;
 
 (* 2026-09-02: TurnWiki (ClaudeOrchestrator_turnwiki.wl) の定期維持 tick
    (Collect+Maintain のみ、手順書は変えない) を service heartbeat で回すかの ON/OFF。
@@ -961,10 +981,10 @@ $iPaletteModelsByProvider = <|
   (* chatgptcodex: \:30e2\:30c7\:30eb\:5019\:88dc\:306f SourceVault \:304c\:4e00\:5143\:7ba1\:7406\:3059\:308b\:3002
      iPaletteModelsFor \:304c SourceVaultListModels \:7d4c\:7531\:3067\:53d6\:5f97\:3059\:308b\:3002
      \:3053\:306e\:9759\:7684\:30a8\:30f3\:30c8\:30ea\:306f SourceVault \:672a\:30ed\:30fc\:30c9\:6642\:306e\:6700\:5c0f\:30d5\:30a9\:30fc\:30eb\:30d0\:30c3\:30af\:3002 *)
-  "chatgptcodex" -> {"Automatic", "gpt-5.6-sol"},
+  "chatgptcodex" -> {"Automatic", "gpt-6.3-astra"},
   "anthropic"    -> {"claude-opus-5", "claude-fable-5", "claude-sonnet-5",
                      "claude-haiku-4-5"},
-  "openai"       -> {"gpt-5.5", "gpt-5.5-pro", "gpt-5-mini", "gpt-5-nano"},
+  "openai"       -> {"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"},
   (* z.ai (GLM \:30b7\:30ea\:30fc\:30ba)\:3002\:5019\:88dc\:306f\:3053\:3053\:3067\:5faa\:74b0\:3055\:308c\:308b\:3002id \:306f
      NBAccess`NBListProviderModels["zai"] \:306e\:30e9\:30a4\:30d6\:4e00\:89a7\:306b\:5408\:308f\:305b\:3066\:3042\:308b\:3002
      \:65b0\:30e2\:30c7\:30eb\:8ffd\:52a0\:6642\:306f\:3053\:306e\:30ea\:30b9\:30c8\:306b id \:3092\:8db3\:3059\:3002 *)
@@ -1354,6 +1374,10 @@ iLoadPaletteSettings[nb_NotebookObject] := Module[{v, vP, vM, migrated, fallback
     If[MatchQ[v, "off" | "low" | "medium" | "high" | "max"], v, "medium"];
   (* Phase 27: paletteFallback \:306f NBAccess \:7d4c\:7531 (absolute truth) \:3002 *)
   $iPaletteFallback = TrueQ @ Quiet @ NBAccess`NBGetNotebookPaidAPIAllowed[nb];
+  (* 2026-12-20: 学習利用の可否。保存値が無いノートブックは許可 (従来どおり) *)
+  v = Quiet[CurrentValue[nb, {TaggingRules, "claudecode", "paletteAllowTraining"}]];
+  $iPaletteAllowTraining = (v =!= False);
+  iTrainingRemember[nb, $iPaletteAllowTraining, $iPaletteFallback];
   v = Quiet[CurrentValue[nb, {TaggingRules, "claudecode", "paletteUpdateApiMd"}]];
   $iPaletteUpdateApiMd = If[MatchQ[v, True | False], v, False];
   (* LLM ブレークポイント (既定 Off) *)
@@ -1395,6 +1419,8 @@ iSavePaletteSettings[nb_NotebookObject] := (
   Quiet[CurrentValue[nb, {TaggingRules, "claudecode", "palettePrivateEffort"}] = $iPalettePrivateEffort];
   (* Phase 27: paletteFallback \:306e\:6c38\:7d9a\:5316\:306f NBAccess \:7d4c\:7531 (absolute truth) \:3002 *)
   Quiet @ NBAccess`NBSetNotebookPaidAPIAllowed[nb, TrueQ[$iPaletteFallback]];
+  Quiet[CurrentValue[nb, {TaggingRules, "claudecode", "paletteAllowTraining"}] = TrueQ[$iPaletteAllowTraining]];
+  iTrainingRemember[nb, $iPaletteAllowTraining, $iPaletteFallback];
   Quiet[CurrentValue[nb, {TaggingRules, "claudecode", "paletteUpdateApiMd"}] = $iPaletteUpdateApiMd];
   Quiet[CurrentValue[nb, {TaggingRules, "claudecode", "paletteBreakPtr"}] = TrueQ[$ClaudeLLMBreakpoint]];
   Quiet[CurrentValue[nb, {TaggingRules, "claudecode", "palettePrivateProvider"}] = $iPalettePrivateProvider];
@@ -1678,7 +1704,9 @@ ClaudeUpdateDirective::usage =
   "\:79d8\:5bc6\:5909\:6570\:3084\:79d8\:5bc6\:4f9d\:5b58\:5909\:6570\:306e\:5024\:306b\:4f9d\:5b58\:3057\:3066\:3044\:3066\:3082\:3001\:6a5f\:5bc6\:89e3\:9664\:3068\:3057\:3066\:6271\:3046\:3002\n" <>
   "\:4f8b: result = NonConfidential[Mean[secretData]]";ScanConfidentialCells::usage =
   "ScanConfidentialCells[] \:306f\:30ce\:30fc\:30c8\:30d6\:30c3\:30af\:5168\:30bb\:30eb\:3092\:30b9\:30ad\:30e3\:30f3\:3057\:3001\:6a5f\:5bc6\:5909\:6570\:3092\:53c2\:7167\:3059\:308b\:30bb\:30eb\:3092\:81ea\:52d5\:7684\:306b\:6a5f\:5bc6\:30de\:30fc\:30af\:3059\:308b\:3002\n" <>
-  "\:660e\:793a\:7684\:306b UnmarkConfidential \:3055\:308c\:305f\:30bb\:30eb\:306f\:30b9\:30ad\:30c3\:30d7\:3055\:308c\:308b\:3002";ShowClaudePalette::usage =
+  "\:660e\:793a\:7684\:306b UnmarkConfidential \:3055\:308c\:305f\:30bb\:30eb\:306f\:30b9\:30ad\:30c3\:30d7\:3055\:308c\:308b\:3002\n" <>
+  "\:4ed8\:3051\:308b\:306e\:306f\:5370\:3060\:3051\:3067\:3001\:6697\:53f7\:5316\:306f\:3057\:306a\:3044 (\:6697\:53f7\:5316\:3057\:305f\:30bb\:30eb\:306e\:5370\:306f\:66f8\:304d\:63db\:3048\:306a\:3044)\:3002\:5370\:306e\:4ed8\:3044\:305f\:30bb\:30eb\:306e\:6697\:53f7\:5316\:307e\:3067\:884c\:3046\:306e\:306f\:3001\:30d1\:30ec\:30c3\:30c8\:306e [\:30b9\:30ad\:30e3\:30f3] \:30dc\:30bf\:30f3 " <>
+  "(\:3053\:306e\:3042\:3068 SourceVault`SourceVaultNBEncDeclare[nb, \"Marked\"] \:3092\:547c\:3076) \:3068\:3001\:79d8\:533f\:306e\:30dc\:30bf\:30f3\:3002";ShowClaudePalette::usage =
   "ShowClaudePalette[] \:306f Claude Code \:64cd\:4f5c\:7528\:306e\:30d1\:30ec\:30c3\:30c8\:3092\:8868\:793a\:3059\:308b\:3002";
 ClaudeQueryShowContext::usage =
   "ClaudeQueryShowContext[] \:306f\:30c7\:30d0\:30c3\:30b0\:7528: \:6b21\:306e ClaudeQuery \:304c\:9001\:4fe1\:3059\:308b\:30ce\:30fc\:30c8\:30d6\:30c3\:30af\:30b3\:30f3\:30c6\:30ad\:30b9\:30c8\:3092\:8868\:793a\:3059\:308b\:3002";
@@ -2257,6 +2285,26 @@ $ClaudePalettePrivateProviders::usage =
   "既定は {\"lmstudio\"}。freetoken / llamacpp は opt-in (常駐サーバを起こしたくない環境があるため)。\n" <>
   "例: $ClaudePalettePrivateProviders = {\"lmstudio\", \"llamacpp\"};";
 
+$ClaudeAllowTraining::usage =
+  "$ClaudeAllowTraining \[LongDash] 入力 (プロンプト・添付) をモデルの学習に使われうる経路で送ってよいか (2026-12-20)。\n" <>
+  "Automatic (既定): ノートブックごとの設定 (パレットの「学習:」の行) に従う。\n" <>
+  "False: このカーネルでは常に許さない。パレットの行は固定表示になる。仕様生成などの子カーネルにも引き継ぐ。\n" <>
+  "許さないとき、claudecode / chatgptcodex は契約ログインではなく API キー (商用規約・従量課金) で送る。\n" <>
+  "API キーが無い、または課金 API が禁止のときは送らずにエラーを返す (黙って契約ログインへ戻らない)。";
+
+$ClaudeTrainingPolicy::usage =
+  "$ClaudeTrainingPolicy \[LongDash] provider ごとの学習利用の扱いを上書きする連想 (既定 <||>)。値は \"NotUsed\" か \"Possible\"。\n" <>
+  "組み込みの値 (2026-12-20 に各社の規約で確認): anthropic / openai / zai は \"NotUsed\"、\n" <>
+  "claudecode / chatgptcodex (契約ログイン) と kimi は \"Possible\"。表に無い provider も \"Possible\"。\n" <>
+  "公式以外の URL を指定した anthropic / openai / zai (GLM Coding Plan の URL を含む) も \"Possible\"。\n" <>
+  "例 (Team / Enterprise の契約で使う場合): $ClaudeTrainingPolicy = <|\"claudecode\" -> \"NotUsed\"|>;";
+
+ClaudeTrainingStatus::usage =
+  "ClaudeTrainingStatus[] は現在のモデルについて、入力が学習に使われうるかと、切り替えの可否を返す (2026-12-20)。\n" <>
+  "ClaudeTrainingStatus[\"provider\"] / ClaudeTrainingStatus[{\"provider\", \"model\", \"url\"}] は指定したモデルについて返す。\n" <>
+  "Status は \"NotUsed\" (使われない) / \"Possible\" (使われる可能性あり) / \"Blocked\" (許さない設定だが代わりの経路が無く、送信しない)。\n" <>
+  "Switchable が True のものだけパレットの「学習:」の行で切り替えられる。";
+
 $ClaudeFreeTokenBaseURL::usage =
   "$ClaudeFreeTokenBaseURL \[LongDash] FreeToken (VRAM 超え MoE 用ローカル推論サーバ) の既定 base URL\n" <>
   "(既定 \"http://127.0.0.1:1919\")。OpenAI 互換 /v1/chat/completions を提供する。\n" <>
@@ -2827,6 +2875,11 @@ If[!BooleanQ[$ClaudeLLMBreakpoint], $ClaudeLLMBreakpoint = False];
 If[!AssociationQ[$iLLMBreakpointPayloads], $iLLMBreakpointPayloads = <||>];
 If[!AssociationQ[$iLLMBreakpointResumeExprs], $iLLMBreakpointResumeExprs = <||>];
 If[!AssociationQ[$iLLMBreakpointResumedFlags], $iLLMBreakpointResumedFlags = <||>];
+(* 学習利用の可否 (2026-12-20)。親カーネルが「許さない」で起こした子カーネルには
+   環境変数 CLAUDECODE_ALLOW_TRAINING=0 が渡る (iTrainingWithChildFlag)。 *)
+If[!ValueQ[$ClaudeAllowTraining], $ClaudeAllowTraining = Automatic];
+If[!AssociationQ[$ClaudeTrainingPolicy], $ClaudeTrainingPolicy = <||>];
+If[Environment["CLAUDECODE_ALLOW_TRAINING"] === "0", $ClaudeAllowTraining = False];
 
 (* --- LM Studio MCP \:7d71\:5408\:5909\:6570\:306e\:65e2\:5b9a\:5024 (2026-04-24 \:8ffd\:52a0) --- *)
 If[!ValueQ[$ClaudeLMStudioIntegrations],     $ClaudeLMStudioIntegrations     = None];
@@ -2965,6 +3018,378 @@ iClaudeAPIEnvVars[] := {
 iClaudeEnvResetBatchLines[] := StringJoin[
   ("set \"" <> # <> "=\"\r\n") & /@ iClaudeAPIEnvVars[]
 ];
+
+(* ============================================================
+   入力の学習利用 (2026-12-20)
+
+   規約の確認結果 (2026-12-20):
+   - 契約ログインの Claude Code (Pro/Max) と Codex (ChatGPT Plus/Pro) は、アカウントの設定
+     しだいで入力が学習に使われる。呼び出しごとに指定する引数・環境変数・設定キーは無い。
+   - Anthropic API / OpenAI API / z.ai の標準 API は既定で学習に使わない。
+     リクエスト側で切り替える項目も無い (OpenAI の store は保存の可否で、学習とは別)。
+   - Kimi は規約に改善・学習への利用が残り、オプトアウトは個別の申し出だけ。
+   したがって呼び出し単位で切り替えられるのは「どの認証で送るか」だけで、
+   claudecode / chatgptcodex は契約ログインの代わりに API キー (商用規約・従量課金) で送る。
+
+   「許さない」のときの約束: API キーで送れなければ送らない。契約ログインへ黙って戻らない。
+   - 課金 API を許可していないノートブック、キーが無い環境では送信前に止める。
+   - キーはバッチファイルにもログにも書かず、起動の瞬間だけ環境変数で渡す。
+   - キーを渡すだけでは足りない。環境変数 CLAUDE_CODE_ENTRYPOINT=claude-desktop が残っていると、
+     CLI はキーを無視して契約ログインで送り、auth status にも「API キー」と出る (2026-12-20 実測)。
+     そこで契約ログインの情報が無い専用の設定フォルダ (CLAUDE_CONFIG_DIR) で動かし、CLAUDE* /
+     ANTHROPIC* の環境変数を消し、キーを渡す前の claude auth status が「ログインなし」である
+     ことを確かめてから送る。キーが効かなくても、契約ログインで送られる道が無い。
+     Codex も同じ考え方 (ChatGPT のログイン情報を置かない CODEX_HOME)。
+   「許す」(既定) のとき生成するバッチは従来と 1 バイトも変わらない。
+   ============================================================ *)
+$iTrainingPolicyCheckedOn = "2026-12-20";
+$iTrainingDefaultPolicy = <|
+  "claudecode" -> "Possible", "chatgptcodex" -> "Possible",
+  "anthropic" -> "NotUsed", "openai" -> "NotUsed", "zai" -> "NotUsed",
+  "kimi" -> "Possible"|>;
+(* 規約を確認した公式エンドポイント。これ以外の URL に送る場合は「可能性あり」に倒す *)
+$iTrainingOfficialURLs = <|
+  "anthropic" -> "https://api.anthropic.com/", "openai" -> "https://api.openai.com/",
+  "zai" -> "https://api.z.ai/api/paas/"|>;
+(* 認証を切り替えられる CLI と、代わりに使う API キーの provider *)
+$iTrainingKeyProvider = <|"claudecode" -> "anthropic", "chatgptcodex" -> "openai"|>;
+$iTrainingNotebook = None;       (* 起動元のノートブック (Block で渡す)。None は $iTrainingCurrent *)
+$iCodexTrainingRoute = None;     (* Codex の準備中だけ Block で渡す *)
+If[!AssociationQ[$iTrainingKeyKnown], $iTrainingKeyKnown = <||>];
+If[!AssociationQ[$iTrainingKeyBats], $iTrainingKeyBats = <||>];
+
+iTrainingNormProvider[p_String] :=
+  If[TrueQ[iCodexProviderQ[p]], "chatgptcodex", ToLowerCase[p]];
+iTrainingNormProvider[_] := "claudecode";
+
+(* "Local" | "NotUsed" | "Possible" *)
+iTrainingPolicyFor[p_, url_:""] :=
+  Module[{q = iTrainingNormProvider[p], over, pol, u, official},
+    If[iLocalOAIProviderQ[q], Return["Local", Module]];
+    over = If[AssociationQ[$ClaudeTrainingPolicy],
+      Lookup[$ClaudeTrainingPolicy, q, None], None];
+    If[MemberQ[{"NotUsed", "Possible"}, over], Return[over, Module]];
+    pol = Lookup[$iTrainingDefaultPolicy, q, "Possible"];
+    u = If[StringQ[url] && StringTrim[url] =!= "", url,
+      If[q === "zai", $iZAIChatCompletionsURL, ""]];
+    official = Lookup[$iTrainingOfficialURLs, q, None];
+    If[pol === "NotUsed" && StringQ[u] && u =!= "" && StringQ[official] &&
+        ! StringStartsQ[u, official, IgnoreCase -> True],
+      pol = "Possible"];
+    pol];
+
+(* 控えの値だけを見る (FE に聞かない = tick の中からも呼べる) *)
+iTrainingState[nb_:Automatic] :=
+  Module[{n = If[Head[nb] === NotebookObject, nb, $iTrainingNotebook], st},
+    st = If[Head[n] === NotebookObject,
+      Lookup[$iTrainingByNotebook, n, $iTrainingCurrent], $iTrainingCurrent];
+    <|"Allow" -> ($ClaudeAllowTraining =!= False && Lookup[st, "Allow", True] =!= False),
+      "Paid" -> TrueQ[Lookup[st, "Paid", False]]|>];
+
+(* 評価の入口で、ノートブックの保存値から控えを作り直す (パレットを開いていない場合の備え) *)
+iTrainingSyncFromNotebook[nb_] := Quiet @ Check[
+  If[Head[nb] === NotebookObject && ! iClaudeInPreemptiveTaskQ[],
+    Module[{v = TimeConstrained[
+        {CurrentValue[nb, {TaggingRules, "claudecode", "paletteAllowTraining"}],
+         NBAccess`NBGetNotebookPaidAPIAllowed[nb]}, 0.5, $TimedOut]},
+      If[MatchQ[v, {Except[$Failed | $Aborted], _}],
+        iTrainingRemember[nb, v[[1]], v[[2]]]]]],
+  Null];
+
+iTrainingKeyAvailableQ[p_String] :=
+  TrueQ[Lookup[$iTrainingKeyKnown, p, False]] ||
+    Module[{ok = StringQ[Quiet[NBAccess`NBGetAPIKey[
+        Lookup[$iTrainingKeyProvider, p, ""], PrivacySpec -> <|"AccessLevel" -> 1.0|>]]]},
+      If[ok, $iTrainingKeyKnown[p] = True];   (* 無いときは覚えない (後から登録できる) *)
+      ok];
+
+(* "Default" (従来の経路) | "APIKey" | "PaidDenied" | "NoKey" (後ろ 2 つは送らない) *)
+iTrainingRoute[p_, nb_:Automatic] := iTrainingRouteFrom[p, iTrainingState[nb]];
+iTrainingRouteFrom[p_, st_Association] :=
+  Module[{q = iTrainingNormProvider[p]},
+    Which[
+      ! KeyExistsQ[$iTrainingKeyProvider, q] || iTrainingPolicyFor[q] =!= "Possible", "Default",
+      TrueQ[Lookup[st, "Allow", True]], "Default",
+      ! TrueQ[Lookup[st, "Paid", False]], "PaidDenied",
+      ! iTrainingKeyAvailableQ[q], "NoKey",
+      True, "APIKey"]];
+
+(* 利用制限・認証の状態を、どの provider のものとして見るか。API キー経路の claudecode は
+   契約ログインではなく API 組織の制限を受けるので "anthropic" (Codex は "openai") の側で見る *)
+iTrainingLimitKey[p_String] :=
+  If[iTrainingRoute[p] === "APIKey",
+    Lookup[$iTrainingKeyProvider, iTrainingNormProvider[p], p], p];
+
+iTrainingBlockedMessage[code_String, p_:"claudecode"] :=
+  Module[{q = iTrainingNormProvider[p], keyName, back},
+    keyName = If[q === "chatgptcodex", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+    back = iL["または、パレットの「学習:」を「可能性あり」に戻してください。",
+      " Or switch \"Training:\" back to \"Possible\" in the palette."];
+    iL["入力を学習に使わせない設定のため、送信しませんでした。",
+       "Not sent: this notebook does not allow its input to be used for training. "] <>
+    Switch[code,
+      "PaidDenied",
+        iL["この設定では API キー (従量課金) で送りますが、課金 API が禁止されています。パレットの「Paid API」を Allowed にしてください。",
+           "In this mode the call goes through an API key (metered billing), but the paid API is denied. Set \"Paid API\" to Allowed in the palette."] <> back,
+      "NoKey",
+        iL["この設定では API キー (従量課金) で送りますが、" <> keyName <> " が登録されていません。",
+           "In this mode the call goes through an API key (metered billing), but " <> keyName <> " is not registered."] <> back,
+      "RouteCheck",
+        iL["契約ログインが使われない状態になっていることを、Claude Code CLI (claude auth status) で確認できませんでした。ターミナルで claude update を実行してから、もう一度試してください。",
+           "The Claude Code CLI (claude auth status) did not confirm that the subscription login is out of reach. Run 'claude update' in a terminal and retry."],
+      _,
+        iL["この起動経路は API キーでの送信に対応していません。", "This launcher does not support the API-key route."] <> back]];
+
+(* バッチが出力ファイルへ書く文面。バッチは ASCII なので英語で書き、
+   JSON 形式の分は iStreamJsonResultErrorText が [training-off:コード] を見て訳す *)
+iTrainingBatchErrorLines[code_String, outFile_String, jsonQ_] :=
+  Module[{msg},
+    msg = "[training-off:" <> code <> "] Not sent: training use of the input is not allowed. " <>
+      Switch[code,
+        "PaidDenied", "The API-key route needs Paid API = Allowed in the palette.",
+        "NoKey", "The API-key route needs a registered ANTHROPIC_API_KEY.",
+        "RouteCheck", "The Claude Code CLI did not confirm that the subscription login is out of reach.",
+        _, "This launcher does not support the API-key route."];
+    "> \"" <> outFile <> "\" echo " <>
+      If[TrueQ[jsonQ],
+        "{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"" <> msg <> "\"}",
+        "Error: " <> msg] <> "\r\n" <>
+    "exit /b 1\r\n"];
+
+(* ~/.claude のうち、ユーザーの指示文・規則・スキル・権限設定だけを API キー経路の設定フォルダへ写す。
+   名前を挙げたものだけを写し、ログイン情報 (.credentials.json) は決して写さない。
+   skills/synced は契約アカウントから同期されたものなので除く。変わったファイルだけ書く *)
+iTrainingMirrorUserConfig[src_String, dst_String] :=
+  Module[{list, want, have},
+    list[base_] := Join[
+      Select[{"CLAUDE.md", "settings.json"}, FileExistsQ[FileNameJoin[{base, #}]] &],
+      FileNameDrop[#, FileNameDepth[base]] & /@ Select[
+        Join @@ (FileNames[All, FileNameJoin[{base, #}], Infinity] & /@ {"rules", "skills"}),
+        ! DirectoryQ[#] &]];
+    want = list[src];
+    want = Select[want, ! StringStartsQ[#, FileNameJoin[{"skills", "synced"}] <> $PathnameSeparator] &&
+      NoneTrue[FileNameSplit[#], StringStartsQ["."]] &];   (* .trash などの隠しフォルダ・隠しファイルも除く *)
+    have = list[dst];
+    Scan[Quiet[DeleteFile[FileNameJoin[{dst, #}]]] &, Complement[have, want]];
+    Scan[
+      Function[r, With[{a = FileNameJoin[{src, r}], b = FileNameJoin[{dst, r}]},
+        If[! FileExistsQ[b] || FileByteCount[a] =!= FileByteCount[b] || FileDate[a, "Modification"] =!= FileDate[b, "Modification"],
+          If[! DirectoryQ[DirectoryName[b]], CreateDirectory[DirectoryName[b], CreateIntermediateDirectories -> True]];
+          CopyFile[a, b, OverwriteTarget -> True]]]],
+      want]];
+
+(* API キー経路だけで使う CLI の設定フォルダ。契約ログインの情報 (.credentials.json) は置かない *)
+iTrainingConfigDir[workDir_String] :=
+  Module[{dir = FileNameJoin[{iClaudeWorkingDirectory[], "claude_apikey_config"}], cfg, s},
+    If[! DirectoryQ[dir], CreateDirectory[dir, CreateIntermediateDirectories -> True]];
+    cfg = FileNameJoin[{dir, ".claude.json"}];
+    If[! FileExistsQ[cfg],
+      s = OpenWrite[cfg, BinaryFormat -> True];
+      BinaryWrite[s, StringToByteArray["{\"projects\":{}}", "UTF-8"]]; Close[s]];
+    Quiet @ Check[
+      iTrainingMirrorUserConfig[FileNameJoin[{DirectoryName[iClaudeCliConfigPath[]], ".claude"}], dir], Null];
+    (* 作業フォルダを信頼済みにする (~/.claude.json への登録と同じ処理を、このフォルダの設定へ) *)
+    Quiet @ Check[
+      Block[{iClaudeCliConfigPath}, iClaudeCliConfigPath[___] := cfg;
+        iEnsureClaudeProjectTrust[workDir]], Null];
+    dir];
+
+(* Claude CLI のバッチへ差し込む行。従来の経路なら空文字列 *)
+iTrainingBatchLines[batFile_String, outFile_String, jsonQ_, workDir_String] :=
+  Module[{route = iTrainingRoute["claudecode"]},
+    Switch[route,
+      "Default", "",
+      "APIKey",
+        If[Length[$iTrainingKeyBats] > 200, $iTrainingKeyBats = Take[$iTrainingKeyBats, -100]];
+        $iTrainingKeyBats[batFile] = "claudecode";
+        "if defined CLAUDECODE_NOTRAIN_KEY goto cc_notrain_key\r\n" <>
+        iTrainingBatchErrorLines["Launcher", outFile, jsonQ] <>
+        ":cc_notrain_key\r\n" <>
+        "set \"CCNT_KEY=%CLAUDECODE_NOTRAIN_KEY%\"\r\n" <>
+        (* CLAUDE* / ANTHROPIC* を全部消す (Git Bash の場所だけは Windows の CLI に要るので残す) *)
+        "set \"CCNT_BASH=%CLAUDE_CODE_GIT_BASH_PATH%\"\r\n" <>
+        "for /f \"delims==\" %%v in ('set CLAUDE 2^>nul') do set \"%%v=\"\r\n" <>
+        "for /f \"delims==\" %%v in ('set ANTHROPIC 2^>nul') do set \"%%v=\"\r\n" <>
+        "if defined CCNT_BASH set \"CLAUDE_CODE_GIT_BASH_PATH=%CCNT_BASH%\"\r\n" <>
+        "set \"CCNT_BASH=\"\r\n" <>
+        "set \"CLAUDE_CONFIG_DIR=" <> iTrainingConfigDir[workDir] <> "\"\r\n" <>
+        (* 警告行を出力に混ぜない / CLI が起こす子プロセス (Bash・フック・MCP) へキーを渡さない *)
+        "set \"ENABLE_CLAUDEAI_MCP_SERVERS=false\"\r\n" <>
+        "set \"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1\"\r\n" <>
+        (* キーを渡す前に「ログインなし」であることを確かめる *)
+        iClaudeCallPrefix[] <> "\"" <> $ClaudeExe <>
+          "\" auth status 2>nul | findstr /C:\"loggedIn\" | findstr /C:\"false\" >nul\r\n" <>
+        "if not errorlevel 1 goto cc_notrain_ok\r\n" <>
+        iTrainingBatchErrorLines["RouteCheck", outFile, jsonQ] <>
+        ":cc_notrain_ok\r\n" <>
+        "set \"ANTHROPIC_API_KEY=%CCNT_KEY%\"\r\n" <>
+        "set \"CCNT_KEY=\"\r\n",
+      _, iTrainingBatchErrorLines[route, outFile, jsonQ]]];
+
+(* expr (StartProcess) の間だけ、起こす子プロセスへキーを環境変数で渡す *)
+SetAttributes[iTrainingWithKey, HoldRest];
+iTrainingWithKey[p_String, expr_] :=
+  Module[{key = Quiet[NBAccess`NBGetAPIKey[
+      Lookup[$iTrainingKeyProvider, p, ""], PrivacySpec -> <|"AccessLevel" -> 1.0|>]]},
+    If[! StringQ[key],
+      expr,   (* キーなしで起こしたバッチは送らずにエラーを書いて終わる *)
+      WithCleanup[
+        SetEnvironment["CLAUDECODE_NOTRAIN_KEY" -> key],
+        expr,
+        SetEnvironment["CLAUDECODE_NOTRAIN_KEY" -> None]]]];
+
+(* iMakeBat* が API キー経路で作ったバッチならキーを渡して、そうでなければそのまま起こす *)
+SetAttributes[iTrainingLaunch, HoldRest];
+iTrainingLaunch[batFile_, expr_] :=
+  If[KeyExistsQ[$iTrainingKeyBats, batFile],
+    Module[{p = $iTrainingKeyBats[batFile]},
+      $iTrainingKeyBats = KeyDrop[$iTrainingKeyBats, {batFile}];
+      iTrainingWithKey[p, expr]],
+    expr];
+
+(* 同期起動。API キー経路では、待っている間ずっとキーが環境に残らないよう
+   StartProcess で起こしてから待つ (RunProcess と同じ形で返す) *)
+iTrainingRunBat[batFile_String] :=
+  If[! KeyExistsQ[$iTrainingKeyBats, batFile],
+    RunProcess[{"cmd", "/c", batFile}, All],
+    Module[{proc, so, se},
+      proc = iTrainingLaunch[batFile, StartProcess[{"cmd", "/c", batFile}]];
+      If[Head[proc] =!= ProcessObject, Return[$Failed, Module]];
+      WithCleanup[
+        so = ReadString[proc, EndOfFile];
+        se = ReadString[ProcessConnection[proc, "StandardError"], EndOfFile];
+        While[ProcessStatus[proc] === "Running", Pause[0.02]],
+        If[ProcessStatus[proc] === "Running", Quiet @ KillProcess[proc]]];
+      <|"ExitCode" -> ProcessInformation[proc, "ExitCode"],
+        "StandardOutput" -> If[StringQ[so], so, ""],
+        "StandardError" -> If[StringQ[se], se, ""]|>]];
+
+(* 子カーネルの起動。「許さない」を引き継ぐ (秘密ではない 0 だけを渡す) *)
+SetAttributes[iTrainingWithChildFlag, HoldRest];
+iTrainingWithChildFlag[nb_, expr_] :=
+  If[iTrainingState[nb]["Allow"],
+    expr,
+    Module[{prev = Environment["CLAUDECODE_ALLOW_TRAINING"]},
+      WithCleanup[
+        SetEnvironment["CLAUDECODE_ALLOW_TRAINING" -> "0"],
+        expr,
+        SetEnvironment["CLAUDECODE_ALLOW_TRAINING" -> If[StringQ[prev], prev, None]]]]];
+
+(* 自動で選ばれる代替モデルから、学習に使われうるもの (Kimi など) を外す。
+   Model で明示したものは対象外 *)
+iTrainingFilterFallback[models_List] :=
+  If[iTrainingState[]["Allow"],
+    models,
+    Select[models,
+      ! (ListQ[#] && Length[#] >= 1 && StringQ[#[[1]]]) ||
+      iTrainingPolicyFor[#[[1]], If[Length[#] >= 3, #[[3]], ""]] =!= "Possible" ||
+      iTrainingRoute[#[[1]]] === "APIKey" &]];
+iTrainingFilterFallback[other_] := other;
+
+(* 表示と公開関数の共通部分 *)
+iTrainingStatusFrom[p_, url_, st_Association] :=
+  Module[{q = iTrainingNormProvider[p], pol, switchQ, route, forced, status, can, reason},
+    pol = iTrainingPolicyFor[q, url];
+    switchQ = KeyExistsQ[$iTrainingKeyProvider, q] && pol === "Possible";
+    forced = ($ClaudeAllowTraining === False);
+    route = If[switchQ, iTrainingRouteFrom[q, st], "Default"];
+    status = Which[
+      pol =!= "Possible", "NotUsed",
+      route === "APIKey", "NotUsed",
+      route =!= "Default", "Blocked",
+      True, "Possible"];
+    can = Which[
+      ! switchQ || forced, False,
+      status =!= "Possible", True,                       (* 戻すのはいつでもできる *)
+      True, TrueQ[st["Paid"]] && iTrainingKeyAvailableQ[q]];
+    reason = Which[
+      pol === "Local", "Local",
+      pol === "NotUsed", "ProviderTerms",
+      ! switchQ, "NoSwitch",
+      forced, "FixedByKernel",
+      route === "APIKey", "APIKeyRoute",
+      route =!= "Default", route,
+      ! TrueQ[st["Paid"]], "NeedsPaidAPI",
+      ! can, "NeedsAPIKey",
+      True, "Subscription"];
+    <|"Provider" -> q, "Status" -> status, "Switchable" -> can,
+      "Route" -> Which[route === "APIKey", "APIKey", status === "Blocked", "None", True, "Default"],
+      "Reason" -> reason, "PolicyCheckedOn" -> $iTrainingPolicyCheckedOn|>];
+
+ClaudeTrainingStatus[] :=
+  ClaudeTrainingStatus[Which[
+    ListQ[$ClaudeModel] && Length[$ClaudeModel] >= 1 && StringQ[$ClaudeModel[[1]]], $ClaudeModel,
+    True, "claudecode"]];
+ClaudeTrainingStatus[p_String] := ClaudeTrainingStatus[{p}];
+ClaudeTrainingStatus[spec : {_String, ___}] :=
+  Module[{nb = Quiet[EvaluationNotebook[]]},
+    iTrainingSyncFromNotebook[nb];
+    iTrainingStatusFrom[spec[[1]],
+      If[Length[spec] >= 3 && StringQ[spec[[3]]], spec[[3]], ""], iTrainingState[nb]]];
+ClaudeTrainingStatus[___] := $Failed;
+
+(* パレットの行 *)
+iPaletteTrainingInfo[] :=
+  iTrainingStatusFrom[$iPaletteProvider, "",
+    <|"Allow" -> ($ClaudeAllowTraining =!= False && TrueQ[$iPaletteAllowTraining]),
+      "Paid" -> TrueQ[$iPaletteFallback]|>];
+
+iPaletteTrainingLabel[info_Association] :=
+  iL["学習: ", "Training: "] <> Which[
+    info["Status"] === "Possible", iL["可能性あり", "Possible"],
+    info["Status"] === "Blocked", iL["送信停止", "Blocked"],
+    info["Route"] === "APIKey", iL["なし(API課金)", "No (API)"],
+    True, iL["なし", "No"]];
+
+iPaletteTrainingColor[info_Association] := Which[
+  ! TrueQ[info["Switchable"]], GrayLevel[0.55],
+  info["Status"] === "Blocked", RGBColor[0.75, 0.3, 0.1],
+  info["Status"] === "NotUsed", RGBColor[0.1, 0.45, 0.3],
+  True, GrayLevel[0.2]];
+
+iPaletteTrainingTooltip[info_Association] :=
+  Module[{cli, acct},
+    cli = iPaletteProviderLabel[info["Provider"]];
+    acct = If[info["Provider"] === "chatgptcodex",
+      iL["ChatGPT の設定 (Improve the model for everyone)",
+         "the ChatGPT setting \"Improve the model for everyone\""],
+      iL["claude.ai の設定 (Model Improvement)", "the claude.ai setting \"Model Improvement\""]];
+    Switch[info["Reason"],
+      "Local",
+        iL["ローカル実行のモデルです。入力は外部の学習に使われません。",
+           "Local model. The input is not used for anyone's training."],
+      "ProviderTerms",
+        iL[cli <> " の規約では、API の入力は既定で学習に使われません。切り替える項目はありません。",
+           "Under " <> cli <> "'s terms, API input is not used for training by default. There is nothing to switch."],
+      "NoSwitch",
+        iL["規約から、入力が学習や改善に使われる可能性があります。呼び出しごとに禁止する方法はありません。",
+           "Under the provider's terms, the input may be used for training or improvement. It cannot be turned off per call."],
+      "FixedByKernel",
+        iL["$ClaudeAllowTraining = False のため固定されています。",
+           "Fixed by $ClaudeAllowTraining = False."],
+      "APIKeyRoute",
+        iL["契約ログインではなく API キーで送ります (商用規約で学習に使われません)。\nAPI の従量課金になります。クリックで契約ログインに戻します。",
+           "Sent with an API key instead of the subscription login (commercial terms: not used for training).\nMetered API billing applies. Click to go back to the subscription."],
+      "PaidDenied" | "NoKey",
+        iTrainingBlockedMessage[info["Reason"], info["Provider"]],
+      "NeedsPaidAPI",
+        iL["契約ログインで送るため、" <> acct <> " によっては学習に使われます。\n「Paid API」を Allowed にすると、学習に使われない API キー経路 (従量課金) へ切り替えられます。",
+           "Sent with the subscription login; depending on " <> acct <> ", the input may be used for training.\nSet \"Paid API\" to Allowed to be able to switch to the API-key route (metered, not used for training)."],
+      "NeedsAPIKey",
+        iL["契約ログインで送るため、" <> acct <> " によっては学習に使われます。\n切り替えには API キー (" <>
+             If[info["Provider"] === "chatgptcodex", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"] <> ") の登録が必要です。",
+           "Sent with the subscription login; depending on " <> acct <> ", the input may be used for training.\nA registered API key (" <>
+             If[info["Provider"] === "chatgptcodex", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"] <> ") is needed to switch."],
+      _,
+        iL["契約ログインで送るため、" <> acct <> " によっては学習に使われます。\nクリックすると、学習に使われない API キー経路 (従量課金) に切り替えます。",
+           "Sent with the subscription login; depending on " <> acct <> ", the input may be used for training.\nClick to switch to the API-key route (metered, not used for training)."]] <>
+    iL["\n(規約の確認日: ", "\n(terms checked on "] <> $iTrainingPolicyCheckedOn <> ")"];
+
+(* 切り替えられないときは何もしない (表示が古いまま押された場合の備え) *)
+iPaletteToggleTraining[] :=
+  If[TrueQ[iPaletteTrainingInfo[]["Switchable"]],
+    $iPaletteAllowTraining = ! TrueQ[$iPaletteAllowTraining];
+    iSavePaletteSettings[InputNotebook[]]];
 
 iCopyDirectoryRecursive[src_String, dst_String] := Module[{entries},
   If[!DirectoryQ[src], Return[dst]];
@@ -4549,15 +4974,14 @@ If[!ValueQ[$iClaudeEvalEntryUserInitiated], $iClaudeEvalEntryUserInitiated = Tru
 (* runtime が提案コードを実行している間だけ True (adapter の ExecuteProposal が Block で立てる) *)
 If[!ValueQ[$iRuntimeExecutingProposal], $iRuntimeExecutingProposal = False];
 
+(* \:8a55\:4fa1\:4e2d\:306e\:30bb\:30eb (\:7121\:3051\:308c\:3070 None) \:3068\:3001\:305d\:306e PL\:3002iContinueEvalModelSpec \:3082\:4f7f\:3046 (2026-12-20) *)
+iCurrentEvaluationCell[] := With[{c = Quiet @ EvaluationCell[]}, If[Head[c] === CellObject, c, None]];
+iEvaluationCellLevel[None] := 0.0;
+iEvaluationCellLevel[cell_] :=
+  With[{lvl = Quiet @ Check[NBAccess`NBCellObjectPrivacyLevel[cell], 0.0]}, If[NumericQ[lvl], N[lvl], 0.0]];
 iCaptureEvalCell[] := (
-  $iCurrentEvalCell = Quiet @ EvaluationCell[];
-  If[Head[$iCurrentEvalCell] =!= CellObject, $iCurrentEvalCell = None];
-  $iClaudeEvalPromptPrivacyLevel =
-    If[$iCurrentEvalCell === None,
-      0.0,
-      With[{lvl = Quiet @ Check[
-          NBAccess`NBCellObjectPrivacyLevel[$iCurrentEvalCell], 0.0]},
-        If[NumericQ[lvl], N[lvl], 0.0]]];
+  $iCurrentEvalCell = iCurrentEvaluationCell[];
+  $iClaudeEvalPromptPrivacyLevel = iEvaluationCellLevel[$iCurrentEvalCell];
   (* 2026-11-12 (文書 12 の 8.9): 評価スコープの透かし (SourceVault) も、ここ (同期の入口) で控える。
      透かしは「今の評価セル」に付いた値で、非同期の層 (Runtime Bridge・ScheduledTask・URLSubmit のハンドラ) からは評価セルが
      取れない。そこで読むと、最後に機密を表示したセルの値がそのまま返る (実機: 機密の View を 1 回表示した後、別のノートブックの
@@ -4742,14 +5166,58 @@ iNamesMentionedQ[text_String, names_List] :=
           "(?![\\p{L}\\p{N}$])"]] &]]];
 iNamesMentionedQ[___] := False;
 
-iRegisterConfidentialVar[name_String] := (
+(* 2026-12-20 (\:6587\:66f8 16 \:306e 11.41 \:7bc0): level \:306f\:5909\:6570\:3092\:5b9a\:7fa9\:3057\:305f\:30bb\:30eb\:306e PL\:3002\:524d\:306f\:4e00\:5f8b 1.0 \:3060\:3063\:305f\:306e\:3067\:3001\:79d8\:533f 2 (0.9) \:306e\:5165\:529b\:306e\:5909\:6570\:304b\:3089\:4f5c\:3063\:305f\:51fa\:529b\:3082
+   \:79d8\:533f 1 \:306e\:6271\:3044\:306b\:306a\:3063\:305f\:3002\:540c\:3058\:540d\:524d\:3092\:5225\:306e\:30bb\:30eb\:3067\:3082\:5b9a\:7fa9\:3057\:3066\:3044\:308c\:3070\:3001\:9ad8\:3044\:65b9\:3092\:6b8b\:3059 *)
+iRegisterConfidentialVar[name_String] := iRegisterConfidentialVar[name, 1.0];
+iRegisterConfidentialVar[name_String, level_] := (
   $confidentialSymbols[name] = True;
-  NBAccess`NBRegisterConfidentialVar[name, 1.0];
+  NBAccess`NBRegisterConfidentialVar[name,
+    Max[If[NumericQ[level], N[level], 1.0],
+      Replace[Lookup[Replace[NBAccess`NBGetConfidentialVars[], Except[_Association] -> <||>], name, 0.], {True -> 1.0, Except[_?NumericQ] -> 0.}]]];
   (* \:6a5f\:5bc6\:5316\:6642\:523b\:3092\:8a18\:9332\:3057\:3066\:5c65\:6b74\:30d5\:30a3\:30eb\:30bf\:306b\:4f7f\:7528 *)
   $confVarTimes[name] = AbsoluteTime[]
 );
-iRegisterConfidentialVars[names_List] :=
-  Scan[iRegisterConfidentialVar, names];
+iRegisterConfidentialVars[names_List] := iRegisterConfidentialVars[names, 1.0];
+iRegisterConfidentialVars[names_List, level_] :=
+  Scan[iRegisterConfidentialVar[#, level] &, names];
+
+(* \:6a5f\:5bc6\:306e\:5370\:306e\:4ed8\:3044\:305f\:30bb\:30eb\:306e PL: \:6570\:306e\:5370\:304c 0.5 \:3092\:8d85\:3048\:3066\:3044\:308c\:3070\:305d\:308c\:3001\:7121\:3051\:308c\:3070 (confidential \:3060\:3051) 1.0 *)
+iMarkedCellLevel[nb_NotebookObject, cellIdx_Integer] :=
+  With[{v = Quiet @ NBAccess`NBCellGetTaggingRule[nb, cellIdx, {"claudecode", "privacyLevel"}]},
+    If[NumericQ[v] && v > 0.5, N[v], 1.0]];
+
+(* \:6697\:53f7\:5316\:3057\:305f\:30bb\:30eb (\:7f6e\:7269) \:304b\:3002\:7f6e\:7269\:306e\:5370\:3068\:898b\:305f\:76ee\:306f SourceVault_nbenc.wl \:306e\:6301\:3061\:7269\:306a\:306e\:3067\:3001\:3053\:3053\:306e\:5370\:4ed8\:3051\:30fb\:89e3\:9664\:3067\:306f\:89e6\:308c\:306a\:3044 *)
+iEncryptedCellIdxQ[nb_NotebookObject, cellIdx_Integer] :=
+  StringQ[Quiet @ NBAccess`NBCellGetTaggingRule[nb, cellIdx, {"SourceVault", "NBEnc", "CellUUID"}]];
+iEncryptedCellIdxQ[___] := False;
+
+(* \:5165\:529b\:30bb\:30eb cellIdx \:3092\:8a55\:4fa1\:3057\:3066\:3067\:304d\:305f\:30bb\:30eb\:306e\:756a\:53f7\:3002\:8a55\:4fa1\:306e\:51fa\:529b\:306f\:5165\:529b\:306e\:76f4\:5f8c\:306b\:7d9a\:304f\:306e\:3067\:3001\:9055\:3046\:30b9\:30bf\:30a4\:30eb\:304c\:51fa\:305f\:3089\:6b62\:3081\:308b\:3002
+   \:524d\:306f\:76f4\:5f8c\:306e 1 \:3064\:3060\:3051\:30fbOutput \:3068 Print \:3060\:3051\:3092\:898b\:3066\:3044\:305f\:306e\:3067\:3001Message \:304c\:5148\:306b\:51fa\:308b\:3068\:3001\:5f8c\:308d\:306e Output \:306b\:6a5f\:5bc6\:306e\:5370\:304c\:4ed8\:304b\:306a\:304b\:3063\:305f (2026-12-20)\:3002
+   \:6697\:53f7\:5316\:3057\:305f\:30bb\:30eb\:3068 claudecode \:306e\:77e5\:3089\:305b\:306e\:30bb\:30eb (\:627f\:8a8d\:306e\:30dc\:30bf\:30f3\:306a\:3069) \:306f\:9664\:304f *)
+$iEvalOutputStyles = {"Output", "Print", "Message", "MSG", "Echo"};
+iFollowingOutputIndices[nb_NotebookObject, cellIdx_Integer] :=
+  Module[{n = NBAccess`NBCellCount[nb], j = cellIdx + 1, out = {}},
+    While[IntegerQ[n] && j <= n && MemberQ[$iEvalOutputStyles, Quiet[NBAccess`NBCellStyle[nb, j]]],
+      AppendTo[out, j]; j++];
+    If[out === {}, Return[{}]];
+    out = Complement[out, Replace[Quiet[NBAccess`NBCellIndicesByTag[nb, "claudecode-notice"]], Except[_List] -> {}]];
+    Select[out, ! iEncryptedCellIdxQ[nb, #] &]];
+iFollowingOutputIndices[___] := {};
+
+(* \:6a5f\:5bc6\:306e\:5165\:529b (cellIdx) \:306e\:51fa\:529b\:306b\:3001\:5165\:529b\:3068\:540c\:3058 PL \:306e\:5370\:3092\:4ed8\:3051\:308b\:3002Confidential[] \:306e\:5ba3\:8a00\:306e\:5370\:3082\:5199\:3059\:3002
+   PL \:304c 1.0 \:306e\:3068\:304d\:306f\:6570\:3092\:66f8\:304b\:306a\:3044 (\:524d\:3068\:540c\:3058\:5f62\:3002\:89e3\:9664\:306e\:3068\:304d\:306b confidential \:306e\:5370\:3060\:3051\:3067\:5916\:308c\:308b) *)
+iMarkOutputsLikeInput[nb_NotebookObject, cellIdx_Integer, outs_List] :=
+  Module[{lv = iMarkedCellLevel[nb, cellIdx],
+      explicit = TrueQ[NBAccess`NBCellGetTaggingRule[nb, cellIdx, {"claudecode", "explicitConfidential"}]]},
+    Do[
+      If[! TrueQ[NBAccess`NBGetConfidentialTag[nb, j]],
+        If[lv < 1.0,
+          NBAccess`NBMarkCellConfidential[nb, j,
+            Max[lv, Replace[NBAccess`NBCellGetTaggingRule[nb, j, {"claudecode", "privacyLevel"}], Except[_?NumericQ] -> 0.]]],
+          iSetConfidentialTag[nb, j];
+          NBAccess`NBCellSetOptions[nb, j, Sequence @@ $confidentialCellOpts]]];
+      If[explicit, NBAccess`NBCellSetTaggingRule[nb, j, {"claudecode", "explicitConfidential"}, True]],
+      {j, outs}]];
 
 (* \:5909\:6570\:540d\:3092\:6a5f\:5bc6\:30c6\:30fc\:30d6\:30eb\:304b\:3089\:524a\:9664 *)
 iUnregisterConfidentialVar[name_String] := (
@@ -4813,9 +5281,10 @@ iExtractAssigned[expr_] :=
 
 MarkConfidential[nb_NotebookObject, cellIdx_Integer] := (
   NBAccess`NBInvalidateCellsCache[nb];
-  iSetConfidentialTag[nb, cellIdx];
-  NBAccess`NBCellSetOptions[nb, cellIdx, Sequence @@ $confidentialCellOpts];
-  iRegisterConfidentialVars[NBAccess`NBCellExtractVarNames[nb, cellIdx]];
+  If[! iEncryptedCellIdxQ[nb, cellIdx],
+    iSetConfidentialTag[nb, cellIdx];
+    NBAccess`NBCellSetOptions[nb, cellIdx, Sequence @@ $confidentialCellOpts]];
+  iRegisterConfidentialVars[NBAccess`NBCellExtractVarNames[nb, cellIdx], iMarkedCellLevel[nb, cellIdx]];
   iEnsureCellEpilog[nb];
   ScanConfidentialCells[nb];
   cellIdx
@@ -4831,6 +5300,14 @@ MarkConfidential[] :=
 
 (* \:660e\:793a\:7684 Unmark: NBAccess`NBUnmarkCell \:306b\:59d4\:8b72 *)
 UnmarkConfidential[nb_NotebookObject, cellIdx_Integer] := (
+  (* 2026-12-20 (\:6587\:66f8 16 \:306e 11.41 \:7bc0): \:6697\:53f7\:5316\:3057\:305f\:30bb\:30eb (\:7f6e\:7269) \:306e\:5370\:306f\:3001\:3053\:3053\:3067\:306f\:5916\:3055\:306a\:3044\:3002\:5916\:3059\:3068\:7f6e\:7269\:306e\:78ba\:304b\:3081\:306b\:901a\:3089\:305a\:3001\:958b\:3051\:306a\:304f\:306a\:308b\:3002
+     \:5e73\:6587\:306b\:623b\:3059\:306e\:306f\:3001\:6240\:6709\:8005\:3092\:30bb\:30ad\:30e5\:30ea\:30c6\:30a3\:30ad\:30fc\:3067\:78ba\:304b\:3081\:308b\:516c\:958b\:306e\:30dc\:30bf\:30f3\:3060\:3051 *)
+  If[iEncryptedCellIdxQ[nb, cellIdx],
+    MessageDialog[iL[
+      "\[WarningSign] \:6697\:53f7\:5316\:3057\:305f\:30bb\:30eb\:306e\:6a5f\:5bc6\:306e\:5370\:306f\:3001\:3053\:3053\:3067\:306f\:5916\:305b\:307e\:305b\:3093\:3002\:5e73\:6587\:306b\:623b\:3059\:3068\:304d\:306f\:3001\:30bb\:30eb\:3092\:9078\:3093\:3067\:30d1\:30ec\:30c3\:30c8\:306e [\:516c\:958b 0.0] \:3092\:62bc\:3057\:3066\:304f\:3060\:3055\:3044\:3002",
+      "\[WarningSign] The mark of an encrypted cell cannot be removed here. Select the cell and use the Public button of the palette."]];
+    Return[$Failed]
+  ];
   (* Confidential[] \:3067\:660e\:793a\:5ba3\:8a00\:3055\:308c\:305f\:30bb\:30eb\:306f\:6a5f\:5bc6\:89e3\:9664\:3092\:62d2\:5426 *)
   If[TrueQ[NBAccess`NBCellGetTaggingRule[nb, cellIdx, {"claudecode", "explicitConfidential"}]],
     MessageDialog[iL[
@@ -4838,7 +5315,7 @@ UnmarkConfidential[nb_NotebookObject, cellIdx_Integer] := (
       "\[WarningSign] Cells declared with Confidential[] cannot be declassified."]];
     Return[$Failed]
   ];
-  Module[{wasDependent, declOpts, nCells, outStyle},
+  Module[{wasDependent, declOpts, headQ},
     wasDependent = TrueQ[NBAccess`NBCellGetTaggingRule[nb, cellIdx, {"claudecode", "dependent"}]];
     iUnregisterConfidentialVars[NBAccess`NBCellExtractVarNames[nb, cellIdx]];
     NBAccess`NBUnmarkCell[nb, cellIdx];
@@ -4848,16 +5325,19 @@ UnmarkConfidential[nb_NotebookObject, cellIdx_Integer] := (
     declOpts = If[wasDependent, $declassifiedDependentCellOpts, $declassifiedDirectCellOpts];
     NBAccess`NBCellSetOptions[nb, cellIdx, Sequence @@ declOpts];
     (* Output \:30bb\:30eb\:306b\:3082\:6a5f\:5bc6\:89e3\:9664\:30b9\:30bf\:30a4\:30eb\:3092\:5373\:6642\:9069\:7528 *)
-    nCells = NBAccess`NBCellCount[nb];
-    If[cellIdx < nCells,
-      outStyle = Quiet[NBAccess`NBCellStyle[nb, cellIdx + 1]];
-      If[MemberQ[{"Output", "Print"}, outStyle],
-        iSetConfidentialTagValue[nb, cellIdx + 1, False];
-        NBAccess`NBCellSetTaggingRule[nb, cellIdx + 1,
-          {"claudecode", "declassified"}, If[wasDependent, "dependent", "direct"]];
-        NBAccess`NBCellSetOptions[nb, cellIdx + 1, Sequence @@ declOpts]
-      ]
-    ]
+    (* 2026-12-20: \:5370\:306f\:5165\:529b\:306e\:51fa\:529b\:3059\:3079\:3066\:306b\:4ed8\:304f\:306e\:3067\:3001\:89e3\:9664\:3082\:51fa\:529b\:3059\:3079\:3066\:306b (\:6697\:53f7\:5316\:3057\:305f\:51fa\:529b\:306f\:9664\:304f\:3002iFollowingOutputIndices) *)
+    headQ = TrueQ[NBAccess`NBTextUsesConfidentialHead[Quiet[NBAccess`NBCellReadInputText[nb, cellIdx]]]];
+    Do[
+      (* 2026-12-20: \:8d70\:67fb\:304c Input \:306e\:5370\:304b\:3089\:5199\:3057\:305f\:6570\:5024\:306e PL \:3082\:6d88\:3059 (\:6b8b\:3059\:3068 Output \:3060\:3051 1.0 \:306e\:307e\:307e)\:3002
+         \:51fa\:3069\:3053\:308d\:306e\:3042\:308b PL\:3001Confidential[] \:306e\:5ba3\:8a00\:3001\:6a5f\:5bc6\:3092\:8fd4\:3059\:95a2\:6570\:306e\:51fa\:529b\:306f\:3001Output \:81ea\:8eab\:306e PL \:306a\:306e\:3067\:6b8b\:3059 *)
+      If[NBAccess`NBCellPLOrigin[nb, j] === "Unknown" && ! headQ &&
+         ! TrueQ[NBAccess`NBCellGetTaggingRule[nb, j, {"claudecode", "explicitConfidential"}]],
+        NBAccess`NBUnmarkCell[nb, j],
+        iSetConfidentialTagValue[nb, j, False]];
+      NBAccess`NBCellSetTaggingRule[nb, j,
+        {"claudecode", "declassified"}, If[wasDependent, "dependent", "direct"]];
+      NBAccess`NBCellSetOptions[nb, j, Sequence @@ declOpts],
+      {j, iFollowingOutputIndices[nb, cellIdx]}]
   ];
   cellIdx
 );
@@ -4918,11 +5398,13 @@ Confidential[expr_] :=
     assignedNames = DeleteDuplicates[Join[assignedNames, cellNames]];
     result = expr;
     iRegisterConfidentialVars[assignedNames];
-    If[cellIdx > 0,
+    If[cellIdx > 0 && ! iEncryptedCellIdxQ[nb, cellIdx],
       iSetConfidentialTag[nb, cellIdx];
       NBAccess`NBCellSetOptions[nb, cellIdx, Sequence @@ $confidentialCellOpts];
       (* Confidential[] \:3067\:660e\:793a\:5ba3\:8a00\:3055\:308c\:305f\:30bb\:30eb\:3068\:3057\:3066\:30de\:30fc\:30af \[LongDash] \:6a5f\:5bc6\:89e3\:9664\:4e0d\:53ef *)
-      NBAccess`NBCellSetTaggingRule[nb, cellIdx, {"claudecode", "explicitConfidential"}, True]
+      NBAccess`NBCellSetTaggingRule[nb, cellIdx, {"claudecode", "explicitConfidential"}, True];
+      (* 2026-12-20: Confidential[] \:306f\:6240\:6709\:8005\:306e\:5ba3\:8a00\:306a\:306e\:3067\:3001PL \:306e\:51fa\:3069\:3053\:308d\:3082 Declared \:3068\:66f8\:304f (\:79fb\:884c\:30fbDoctor\:30fb\:30b9\:30ad\:30e3\:30f3\:304c\:3001\:81ea\:52d5\:306e\:5370\:3068\:898b\:5206\:3051\:308b) *)
+      NBAccess`NBCellSetTaggingRule[nb, cellIdx, {"claudecode", "plOrigin"}, "Declared"]
     ];
     $pendingConfidentialMark = True;
     iEnsureCellEpilog[];
@@ -4955,7 +5437,7 @@ NonConfidential[expr_] :=
       ]
     ];
     result = expr;
-    If[cellIdx > 0,
+    If[cellIdx > 0 && ! iEncryptedCellIdxQ[nb, cellIdx],
       (* \:5143\:304c\:4f9d\:5b58\:79d8\:5bc6\:304b\:76f4\:63a5\:79d8\:5bc6\:304b\:3092\:5224\:5b9a *)
       wasDependent = TrueQ[NBAccess`NBCellGetTaggingRule[nb, cellIdx,
         {"claudecode", "dependent"}]];
@@ -4980,7 +5462,7 @@ iDeferOutputUnmark[nb_NotebookObject, cellIdx_Integer] :=
 iDeferOutputMark[nb_NotebookObject, cellIdx_Integer] :=
   With[{pNb = nb, icIdx = cellIdx},
     SessionSubmit[
-      Module[{nCells, attempts = 0, ocStyle},
+      Module[{attempts = 0, outs, prev = {}},
         While[attempts < 15,
           Pause[0.3];
           attempts++;
@@ -4988,24 +5470,12 @@ iDeferOutputMark[nb_NotebookObject, cellIdx_Integer] :=
              \:30bb\:30eb\:4e00\:89a7\:304c\:30ad\:30e3\:30c3\:30b7\:30e5\:3055\:308c\:3066\:3044\:308b\:305f\:3081\:3001\:6bce\:56de\:7121\:52b9\:5316\:3057\:306a\:3044\:3068
              \:8a55\:4fa1\:5f8c\:306b\:751f\:6210\:3055\:308c\:308b Output \:30bb\:30eb\:3092\:6c38\:9060\:306b\:898b\:843d\:3068\:3059 (icIdx<nCells \:304c\:507d) *)
           NBAccess`NBInvalidateCellsCache[pNb];
-          nCells = NBAccess`NBCellCount[pNb];
-          If[nCells > 0 && icIdx > 0 && icIdx < nCells,
-            ocStyle = NBAccess`NBCellStyle[pNb, icIdx + 1];
-            If[MemberQ[{"Output", "Print"}, ocStyle],
-              If[!TrueQ[ClaudeCode`Private`iIsConfidentialCell[pNb, icIdx + 1]],
-                ClaudeCode`Private`iSetConfidentialTag[pNb, icIdx + 1];
-                NBAccess`NBCellSetOptions[pNb, icIdx + 1,
-                  Sequence @@ ClaudeCode`Private`$confidentialCellOpts]
-              ];
-              (* Confidential[] \:306e explicitConfidential \:30bf\:30b0\:3092 Output \:306b\:3082\:4f1d\:64ad *)
-              If[TrueQ[NBAccess`NBCellGetTaggingRule[pNb, icIdx,
-                    {"claudecode", "explicitConfidential"}]],
-                NBAccess`NBCellSetTaggingRule[pNb, icIdx + 1,
-                  {"claudecode", "explicitConfidential"}, True]
-              ];
-              Break[]
-            ]
-          ]
+          (* 2026-12-20: \:51fa\:529b\:3059\:3079\:3066\:306b\:4ed8\:3051\:308b\:3002\:51fa\:529b\:304c\:5897\:3048\:306a\:304f\:306a\:3063\:305f\:3089 (2 \:56de\:7d9a\:3051\:3066\:540c\:3058\:4e26\:3073) \:7d42\:308f\:308b *)
+          outs = ClaudeCode`Private`iFollowingOutputIndices[pNb, icIdx];
+          If[outs =!= {},
+            ClaudeCode`Private`iMarkOutputsLikeInput[pNb, icIdx, outs];
+            If[outs === prev, Break[]]];
+          prev = outs
         ]
       ]
     ]
@@ -5013,44 +5483,26 @@ iDeferOutputMark[nb_NotebookObject, cellIdx_Integer] :=
 
 (* \:660e\:793a\:7684 Unmark: Confidential[] \:3067\:5ba3\:8a00\:3055\:308c\:305f\:30bb\:30eb\:306f\:89e3\:9664\:4e0d\:53ef *)
 iConfidentialCellEpilog[] := Quiet @ Module[
-  {nb, idx, nCells, inputText, ocStyle},
+  {nb, idx, inputText},
   nb = NBAccess`NBParentNotebookOfCurrentCell[];
   If[Head[nb] =!= NotebookObject, Return[]];
   NBAccess`NBInvalidateCellsCache[nb];
   idx = NBAccess`NBCurrentCellIndex[nb];
   If[idx < 1, Return[]];
-  nCells = NBAccess`NBCellCount[nb];
 
-  (* Case 1: Confidential[] \:76f4\:5f8c \[RightArrow] Input \:76f4\:5f8c\:306e Output \:3092\:30de\:30fc\:30af *)
+  (* 2026-12-20: \:51fa\:529b\:306f\:5165\:529b\:306e\:76f4\:5f8c\:306e 1 \:3064\:3060\:3051\:3067\:306a\:304f\:3001\:7d9a\:304f\:51fa\:529b\:3059\:3079\:3066 (Message\:30fbEcho \:3082) \:306b\:5370\:3092\:4ed8\:3051\:308b (iFollowingOutputIndices) *)
+  (* Case 1: Confidential[] \:76f4\:5f8c \[RightArrow] Input \:306e\:51fa\:529b\:3092\:30de\:30fc\:30af *)
   If[TrueQ[$pendingConfidentialMark],
     $pendingConfidentialMark = False;
-    If[idx < nCells,
-      ocStyle = NBAccess`NBCellStyle[nb, idx + 1];
-      If[MemberQ[{"Output", "Print"}, ocStyle],
-        iSetConfidentialTag[nb, idx + 1];
-        NBAccess`NBCellSetOptions[nb, idx + 1, Sequence @@ $confidentialCellOpts];
-        (* explicitConfidential \:30bf\:30b0\:3092 Output \:306b\:3082\:4f1d\:64ad *)
-        If[TrueQ[NBAccess`NBCellGetTaggingRule[nb, idx, {"claudecode", "explicitConfidential"}]],
-          NBAccess`NBCellSetTaggingRule[nb, idx + 1, {"claudecode", "explicitConfidential"}, True]]
-      ]
-    ];
+    iMarkOutputsLikeInput[nb, idx, iFollowingOutputIndices[nb, idx]];
     Return[]
   ];
 
   (* Case 2: Input \:30bb\:30eb\:81ea\:4f53\:304c\:79d8\:5bc6\:30de\:30fc\:30af\:6e08\:307f \[RightArrow] \:76f4\:5f8c\:306e Output \:3082\:79d8\:5bc6\:30de\:30fc\:30af
      iAutoMarkNewCellsConfidential \:7b49\:3067\:30de\:30fc\:30af\:3055\:308c\:305f\:30bb\:30eb\:306e\:8a55\:4fa1\:7d50\:679c\:3092\:4fdd\:8b77 *)
   If[MemberQ[{"Input", "Code"}, NBAccess`NBCellStyle[nb, idx]] &&
-     iIsConfidentialCell[nb, idx] &&
-     idx < nCells,
-    ocStyle = NBAccess`NBCellStyle[nb, idx + 1];
-    If[MemberQ[{"Output", "Print"}, ocStyle] &&
-       !TrueQ[NBAccess`NBGetConfidentialTag[nb, idx + 1]],
-      iSetConfidentialTag[nb, idx + 1];
-      NBAccess`NBCellSetOptions[nb, idx + 1, Sequence @@ $confidentialCellOpts];
-      (* explicitConfidential \:30bf\:30b0\:3082\:4f1d\:64ad *)
-      If[TrueQ[NBAccess`NBCellGetTaggingRule[nb, idx, {"claudecode", "explicitConfidential"}]],
-        NBAccess`NBCellSetTaggingRule[nb, idx + 1, {"claudecode", "explicitConfidential"}, True]]
-    ];
+     iIsConfidentialCell[nb, idx],
+    iMarkOutputsLikeInput[nb, idx, iFollowingOutputIndices[nb, idx]];
     Return[]
   ];
 
@@ -5111,11 +5563,9 @@ iConfidentialCellEpilog[] := Quiet @ Module[
                  !MemberQ[scopedLocals, lhs],
                 $confidentialSymbols[lhs] = AbsoluteTime[]]],
               {a, assigns}]]];
-        If[idx < nCells,
-          ocStyle = NBAccess`NBCellStyle[nb, idx + 1];
-          If[MemberQ[{"Output", "Print"}, ocStyle] &&
-             !iIsExplicitlyUnmarked[nb, idx + 1],
-            NBAccess`NBMarkCellDependent[nb, idx + 1]]]]]
+        Do[If[!iIsExplicitlyUnmarked[nb, j],
+            NBAccess`NBMarkCellDependent[nb, j]],
+          {j, iFollowingOutputIndices[nb, idx]}]]]
   ]
 ];
 
@@ -5134,7 +5584,7 @@ iRebuildConfidentialSymbols[nb_NotebookObject] :=
     Do[
       With[{depTag = NBAccess`NBCellGetTaggingRule[nb, i, {"claudecode", "dependent"}]},
         If[iIsConfidentialCell[nb, i] && !TrueQ[depTag],
-          iRegisterConfidentialVars[NBAccess`NBCellExtractVarNames[nb, i]]]],
+          iRegisterConfidentialVars[NBAccess`NBCellExtractVarNames[nb, i], iMarkedCellLevel[nb, i]]]],
       {i, nCells}]
   ];
 
@@ -5149,7 +5599,7 @@ iRebuildConfidentialSymbolsAll[] :=
       Do[
         With[{depTag = NBAccess`NBCellGetTaggingRule[nbx, i, {"claudecode", "dependent"}]},
           If[iIsConfidentialCell[nbx, i] && !TrueQ[depTag],
-            iRegisterConfidentialVars[NBAccess`NBCellExtractVarNames[nbx, i]]]],
+            iRegisterConfidentialVars[NBAccess`NBCellExtractVarNames[nbx, i], iMarkedCellLevel[nbx, i]]]],
         {i, nCells}],
       {nbx, allNBs}]
   ];
@@ -5222,7 +5672,7 @@ ScanConfidentialCells[nb_NotebookObject] :=
       With[{tag = NBAccess`NBGetConfidentialTag[nb, i],
             depTag = NBAccess`NBCellGetTaggingRule[nb, i, {"claudecode", "dependent"}]},
         If[TrueQ[tag] && !TrueQ[depTag],
-          iRegisterConfidentialVars[NBAccess`NBCellExtractVarNames[nb, i]]]],
+          iRegisterConfidentialVars[NBAccess`NBCellExtractVarNames[nb, i], iMarkedCellLevel[nb, i]]]],
       {i, nCells}];
     (* 機密生成ヘッド (NBAccess レジストリ) を参照する Input/Code の LHS も
        直接秘密源として登録する。カーネル再起動後でも
@@ -5237,8 +5687,11 @@ ScanConfidentialCells[nb_NotebookObject] :=
             If[StringQ[txt2] &&
                TrueQ[Quiet @ Check[
                  NBAccess`NBTextUsesConfidentialHead[txt2], False]],
+              (* 2026-12-20 (11.44 節): 置物 (暗号化したセル) の文字もこの検査に当たる。一律 1.0 で登録すると、
+                 秘匿 2 の置物の変数から作った出力まで秘匿 1 になるので、置物はそのセルの PL で登録する *)
               iRegisterConfidentialVars[
-                NBAccess`NBCellExtractVarNames[nb, i]]]]],
+                NBAccess`NBCellExtractVarNames[nb, i],
+                If[iEncryptedCellIdxQ[nb, i], iMarkedCellLevel[nb, i], 1.0]]]]],
         {i, nCells}]];
     directConfVars = Keys[$confidentialSymbols];
     (* \:6a5f\:5bc6\:89e3\:9664\:6e08\:307f\:30bb\:30eb\:306e\:5909\:6570\:540d\:3092\:53ce\:96c6\:ff08\:4f9d\:5b58\:4f1d\:642c\:306e\:30d5\:30a1\:30a4\:30a2\:30a6\:30a9\:30fc\:30eb\:ff09 *)
@@ -5251,7 +5704,9 @@ ScanConfidentialCells[nb_NotebookObject] :=
       declVars = DeleteDuplicates[declVars];
       If[!ListQ[declVars], declVars = {}];
       (* \:4f9d\:5b58\:30bb\:30eb\:3092\:8d70\:67fb\:30fb\:30de\:30fc\:30ad\:30f3\:30b0\:ff08\:89e3\:9664\:6e08\:307f\:5909\:6570\:3067\:4f1d\:642c\:3092\:906e\:65ad\:ff09 *)
-      n = NBAccess`NBScanDependentCells[nb, directConfVars, "ExcludeVars" -> declVars];
+      (* 2026-12-20: \:5909\:6570\:306e PL \:3082\:6e21\:3059\:3002\:4f9d\:5b58\:306e\:51fa\:529b\:306b\:5143\:306e PL \:304c\:6b8b\:308a\:3001\:30b9\:30ad\:30e3\:30f3\:306e\:6697\:53f7\:5316\:304c\:79d8\:533f 1\:30fb2 \:3092\:9078\:3079\:308b *)
+      n = NBAccess`NBScanDependentCells[nb, directConfVars, "ExcludeVars" -> declVars,
+        "VarLevels" -> KeyTake[Replace[NBAccess`NBGetConfidentialVars[], Except[_Association] -> <||>], directConfVars]];
       (* \:63a8\:79fb\:7684\:4f9d\:5b58\:5909\:6570\:3092 $confidentialSymbols \:306b\:53cd\:6620
          \:ff08CellEpilog \:306e\:30c1\:30a7\:30fc\:30f3\:4f1d\:64ad\:304c\:5f8c\:7d9a\:30bb\:30eb\:8a55\:4fa1\:3067\:6b63\:3057\:304f\:52d5\:4f5c\:3059\:308b\:305f\:3081\:ff09 *)
       If[Length[directConfVars] > 0,
@@ -5479,6 +5934,10 @@ iClaudeEvalRequiredLevelNow[nb_] :=
       $iClaudeEvalPromptPrivacyLevel, 0.0];
     {N[nbLevel], N[cellLevel]}];
 
+(* 2026-12-20 (\:6587\:66f8 16 \:306e 11.45 \:7bc0\:3001\:6240\:6709\:8005\:306e\:6c7a\:5b9a): \:4f9d\:983c\:3092\:66f8\:3044\:305f\:30bb\:30eb\:306e PL \:3068\:6bd4\:3079\:308b\:3001\:9001\:308a\:5148\:306e\:4e0a\:9650\:3002\:30af\:30e9\:30a6\:30c9\:306f 0.5 (Claude\:30fbGPT\:30fbCodex) \:304b
+   \:767b\:9332\:3055\:308c\:305f\:3001\:3088\:308a\:4f4e\:3044\:5024 (kimi\:30fbzai \:306f 0.25)\:3002PL \:304c\:3053\:308c\:3092\:8d85\:3048\:308b\:30bb\:30eb\:306e\:4f9d\:983c\:306f\:3001\:30ed\:30fc\:30ab\:30eb\:306e\:30e2\:30c7\:30eb\:3067\:52d5\:304b\:3059\:3002\:30bb\:30eb\:306e\:4e2d\:8eab\:3092\:9001\:308b\:5883\:3068\:540c\:3058\:3067\:3001\:3061\:3087\:3046\:3069\:306f\:9001\:308b *)
+iClaudeCloudMaxLevel[modelSpec_] :=
+  With[{v = iResolveAccessLevel[Automatic, modelSpec]}, Min[0.5, If[NumericQ[v], N[v], 0.5]]];
 iClaudeEvalPrivacyGuard[nb_, modelSpec_, rawModelOpt_] :=
   Module[{levels, nbLevel, cellLevel, requiredLevel, source,
           canHandle, provider, autoQ},
@@ -5487,10 +5946,11 @@ iClaudeEvalPrivacyGuard[nb_, modelSpec_, rawModelOpt_] :=
     requiredLevel = Max[nbLevel, cellLevel];
     source = If[cellLevel > nbLevel, "Cell", "Notebook"];
     (* \:8981\:6c42\:30ec\:30d9\:30eb\:304c\:4f4e\:3051\:308c\:3070 (\:975e Private / \:975e\:6a5f\:5bc6) \:5236\:7d04\:7121\:3057 *)
-    If[requiredLevel < 1.0,
+    (* 2026-12-20 (\:6587\:66f8 16 \:306e 11.45 \:7bc0): \:5883\:306f\:9001\:308a\:5148\:306e\:4e0a\:9650 (\:524d\:306f 1.0 \:3060\:3051\:3092\:898b\:3066\:3044\:3066\:3001\:79d8\:533f 2 \:306a\:3069\:306e\:30bb\:30eb\:306b\:66f8\:3044\:305f\:4f9d\:983c\:304c\:30af\:30e9\:30a6\:30c9\:3078\:901a\:3063\:3066\:3044\:305f) *)
+    If[requiredLevel <= iClaudeCloudMaxLevel[modelSpec],
       Return[<|"Action" -> "Allow", "ModelSpec" -> modelSpec,
         "RequiredLevel" -> requiredLevel, "Source" -> source|>]];
-    (* \:3053\:3053\:304b\:3089 PL 1.0 (Private \:30ce\:30fc\:30c8\:30d6\:30c3\:30af \:307e\:305f\:306f\:6a5f\:5bc6\:30bb\:30eb) *)
+    (* \:3053\:3053\:304b\:3089\:3001\:9001\:308a\:5148\:306e\:4e0a\:9650\:3092\:8d85\:3048\:308b PL (Private \:30ce\:30fc\:30c8\:30d6\:30c3\:30af \:307e\:305f\:306f PL \:306e\:9ad8\:3044\:30bb\:30eb) *)
     (* Model \:660e\:793a\:6307\:5b9a\:304c\:7121\:3044\:304b\:3069\:3046\:304b\:306f\:751f\:306e\:30aa\:30d7\:30b7\:30e7\:30f3\:3067\:5224\:5b9a\:3059\:308b\:3002
        modelSpec \:306f iResolveDefaultModelSpec \:3067\:65e2\:306b $ClaudeModel (\:30d1\:30ec\:30c3\:30c8\:8a2d\:5b9a) \:306b
        \:89e3\:6c7a\:3055\:308c\:3066\:304a\:308a\:3001Automatic \:306b\:306f\:6c7a\:3057\:3066\:306a\:3089\:306a\:3044\:3002\:65e7\:5b9f\:88c5\:306f\:3053\:308c\:3092
@@ -5532,13 +5992,17 @@ iClaudeEvalPrivacyGuard[nb_, modelSpec_, rawModelOpt_] :=
 (* Deny \:6642\:306e\:8868\:793a\:6587\:3002Source (\:30ce\:30fc\:30c8\:30d6\:30c3\:30af\:5ba3\:8a00 / \:30bb\:30eb\:6a5f\:5bc6\:30de\:30fc\:30af) \:3068
    Reason \:3067\:6587\:9762\:3092\:5206\:3051\:308b\:3002\:5168\:547c\:3073\:51fa\:3057\:5074\:3067\:5171\:7528\:3002 *)
 iClaudeEvalPrivacyDenyMessage[guard_Association] :=
-  Module[{src, reason, prov, head},
+  Module[{src, reason, prov, head, lv},
     src    = Lookup[guard, "Source", "Notebook"];
+    lv     = iLocalLLMLevelText[Lookup[guard, "RequiredLevel", 1.0]];
     reason = Lookup[guard, "Reason", ""];
     prov   = ToString[Lookup[guard, "Provider", "?"]];
     head = "\:26d4 " <> If[src === "Cell",
-      iL["\:3053\:306e\:30bb\:30eb\:306f\:6a5f\:5bc6\:30de\:30fc\:30af\:6e08\:307f\:3067\:3059 (\:30d7\:30e9\:30a4\:30d0\:30b7\:30fc\:30ec\:30d9\:30eb 1.0)\:3002",
-         "This cell is marked confidential (privacy level 1.0)."],
+      If[TrueQ[Lookup[guard, "RequiredLevel", 1.0] <= 0.5],
+        iL["\:3053\:306e\:30bb\:30eb\:306e\:30d7\:30e9\:30a4\:30d0\:30b7\:30fc\:30ec\:30d9\:30eb\:306f " <> lv <> " \:3067\:3059\:3002",
+           "The privacy level of this cell is " <> lv <> "."],
+        iL["\:3053\:306e\:30bb\:30eb\:306f\:6a5f\:5bc6\:30de\:30fc\:30af\:6e08\:307f\:3067\:3059 (\:30d7\:30e9\:30a4\:30d0\:30b7\:30fc\:30ec\:30d9\:30eb " <> lv <> ")\:3002",
+           "This cell is marked confidential (privacy level " <> lv <> ")."]],
       iL["\:3053\:306e\:30ce\:30fc\:30c8\:30d6\:30c3\:30af\:306f Private \:5ba3\:8a00\:6e08\:307f\:3067\:3059\:3002",
          "This notebook is declared Private."]];
     If[reason === "PrivateModelNotConfigured",
@@ -5549,11 +6013,20 @@ iClaudeEvalPrivacyDenyMessage[guard_Association] :=
            "Cannot send: the local model $ClaudePrivateModel is not configured.\n" <>
            "Pick a model in the palette's private-model box (red P:/M:), or set\n" <>
            "$ClaudePrivateModel = {\"lmstudio\", \"<model>\", \"http://127.0.0.1:1234\"}."]]];
+    (* PL 0.5 \:4ee5\:4e0b\:3067\:65ad\:308b\:306e\:306f\:3001\:4e0a\:9650\:306e\:4f4e\:3044\:30af\:30e9\:30a6\:30c9 (kimi\:30fbzai) \:3060\:3051\:3002Claude\:30fbGPT \:306a\:3089\:4f7f\:3048\:308b *)
+    If[TrueQ[Lookup[guard, "RequiredLevel", 1.0] <= 0.5],
+      Return[head <> "\n" <>
+        iL["\:6307\:5b9a\:30e2\:30c7\:30eb (" <> prov <> ") \:306b\:6e21\:305b\:308b\:306e\:306f\:3001\:30d7\:30e9\:30a4\:30d0\:30b7\:30fc\:30ec\:30d9\:30eb " <>
+             iLocalLLMLevelText[NBAccess`NBGetProviderMaxAccessLevel[prov]] <> " \:307e\:3067\:3067\:3059\:3002\n" <>
+             "Claude\:30fbGPT \:304b\:30ed\:30fc\:30ab\:30eb LLM \:3092 Model \:3067\:6307\:5b9a\:3059\:308b\:304b\:3001Model \:6307\:5b9a\:3092\:5916\:3057\:3066\:304f\:3060\:3055\:3044\:3002",
+           "The specified model (" <> prov <> ") only takes data up to privacy level " <>
+             iLocalLLMLevelText[NBAccess`NBGetProviderMaxAccessLevel[prov]] <> ".\n" <>
+             "Specify Claude, GPT or a local LLM via Model, or remove the Model option."]]];
     head <> "\n" <>
     iL["\:6307\:5b9a\:30e2\:30c7\:30eb (", "The specified model ("] <> prov <>
-    iL[") \:306f\:30af\:30e9\:30a6\:30c9 LLM \:306e\:305f\:3081\:30d7\:30e9\:30a4\:30d0\:30b7\:30fc\:30ec\:30d9\:30eb 1.0 \:306e\:30c7\:30fc\:30bf\:3092\:6271\:3048\:307e\:305b\:3093\:3002\n" <>
+    iL[") \:306f\:30af\:30e9\:30a6\:30c9 LLM \:306e\:305f\:3081\:30d7\:30e9\:30a4\:30d0\:30b7\:30fc\:30ec\:30d9\:30eb " <> lv <> " \:306e\:30c7\:30fc\:30bf\:3092\:6271\:3048\:307e\:305b\:3093\:3002\n" <>
        "\:30ed\:30fc\:30ab\:30eb LLM (lmstudio \:7b49) \:3092 Model \:3067\:6307\:5b9a\:3059\:308b\:304b\:3001Model \:6307\:5b9a\:3092\:5916\:3057\:3066\:304f\:3060\:3055\:3044\:3002",
-       ") cannot handle privacy level 1.0 data (cloud LLM).\n" <>
+       ") cannot handle privacy level " <> lv <> " data (cloud LLM).\n" <>
        "Specify a local LLM (lmstudio etc.) via Model, or remove the Model option."]
   ];
 
@@ -6079,6 +6552,32 @@ If[!ValueQ[ClaudeCode`$ClaudeRuntimeAtRestOnMainLink],
 If[!NumericQ[ClaudeCode`$ClaudeRuntimeAtRestMainLinkLevel],
   ClaudeCode`$ClaudeRuntimeAtRestMainLinkLevel = 0.95];
 
+(* 2026-12-14 (アクセスレベル変更.nb): 索引の段を選ぶだけの式 (例: SourceVaultNotebookSearchView["AccessLevel" -> 0.98]) は、
+   語 AccessLevel があるだけで「承認が必要」と ⛔ になり、LLM の流れがそこで止まっていた。
+   そういう式は承認待ちにせず、段を選ぶボタンを出す。所有者が選んだ段に式を書き換えて実行する
+   (ボタンの本体 = メインの評価なので、0.95 以上の読みではキーを尋ねられる)。
+   $ClaudeAccessLevelChoiceTimeoutSeconds 秒のあいだ選ばなければ、その LLM モデルのアクセスレベルで扱える段に
+   書き換えて自動で続ける (モデルのレベルを超える段は、所有者が選んだときだけ)。
+   - 対象は、$ClaudeAccessLevelChoiceHeads の関数の直接の引数 "AccessLevel" -> 数 だけ (それ以外の AccessLevel は今までどおり承認待ち)
+   - 承認ヘッド (SourceVaultNotebookSearch など) を直に呼ぶ式は、今までどおり承認 UI
+   - 秒数が正の数でなければ (0・Infinity)、自動では続けない (所有者が選ぶまで待つ)
+   - 従来の動きに戻す: ClaudeCode`$ClaudeAccessLevelChoice = False *)
+If[!ValueQ[ClaudeCode`$ClaudeAccessLevelChoice],
+  ClaudeCode`$ClaudeAccessLevelChoice = True];
+If[!ValueQ[ClaudeCode`$ClaudeAccessLevelChoiceTimeoutSeconds],
+  ClaudeCode`$ClaudeAccessLevelChoiceTimeoutSeconds = 180];
+If[!ListQ[ClaudeCode`$ClaudeAccessLevelChoiceHeads],
+  ClaudeCode`$ClaudeAccessLevelChoiceHeads = {
+    "SourceVaultNotebookSearchView", "SourceVaultNotebookSearch",
+    "SourceVaultNBIndexCells", "SourceVaultNBIndexSchemaSearch",
+    "SourceVaultCoursePersonLookup"}];
+(* 段と、ボタンに出す名前 (SourceVault_nbindex.wl の View の段と同じ並び) *)
+If[!ListQ[ClaudeCode`$ClaudeAccessLevelChoiceLevels],
+  ClaudeCode`$ClaudeAccessLevelChoiceLevels = {
+    0.5 -> "スキーマだけ (キーなし)",
+    0.98 -> "中身も 0.98 (キー)",
+    1. -> "中身も 1.0 (キー・Private のノートも)"}];
+
 (* 2026-06-10 (freeze fix): WindowStatusArea 更新の安全ラッパ。
    共有 polling tick / 非同期 tick 内のステータス表示は、FrontEnd が
    他処理 (セル描画・別ジョブの NotebookWrite 等) で占有されていると
@@ -6546,12 +7045,13 @@ iClaudeSeatRelease[_] := Null;
    戻り値は従来互換の ProcessObject | $Failed。supervisor-only オプション
    (DoneMarker/SeatToken/DeadlineSeconds/JobId) は fallback では無視される。 *)
 iClaudeSupervisedStart[cmd_List, purpose_String, opts___Rule] :=
+ iTrainingWithChildFlag[Automatic,   (* 2026-12-20 *)
   If[Length[DownValues[ClaudeRuntime`ClaudeSupervisedStartProcess]] > 0,
     Module[{r = ClaudeRuntime`ClaudeSupervisedStartProcess[cmd, purpose, opts]},
       If[AssociationQ[r] && MatchQ[Lookup[r, "Process"], _ProcessObject],
         iClaudeEnsureSupervisorReapPoll[];   (* hardening 03 Inc4 *)
         r["Process"], $Failed]],
-    Quiet @ Check[StartProcess[cmd], $Failed]];
+    Quiet @ Check[StartProcess[cmd], $Failed]]];
 
 (* hardening 03 Inc4: 低頻度 reap tick。supervised spawn がある間だけ共有
    polling tick に登録し、manifest が空になったら自己解除する (idle 時に
@@ -6882,14 +7382,22 @@ iClaudeResolveWolframScript[] :=
 (* 子プロセス run.wls を生成。held expr を InputForm 文字列化し ReleaseHold する。
    結果は done.json (Processed/RemainingPending/ResultStr) に書く。
    失敗しても必ず done.json を書く (FE poll が完了を検知できるように)。 *)
+(* 2026-12-14: 試験だけが使う前置き (子が所有者の保管庫に書かないよう、根を一時のフォルダに向ける式)。既定は "" *)
+If[! StringQ[$iClaudeMailJobScriptPrelude], $iClaudeMailJobScriptPrelude = ""];
+
 iClaudeMailSummaryRunScript[jobDir_String, heldExpr_] :=
   Module[{pkgDir, jd, exprStr, fwd},
     fwd[p_] := StringReplace[p, "\\" -> "/"];
     pkgDir = fwd @ Quiet@Check[Global`$packageDirectory, Directory[]];
     jd = fwd[jobDir];
-    exprStr = ToString[heldExpr, InputForm];
+    (* 2026-12-14: 記号は文脈付きで書く。台本は全体が 1 つの Block なので、子は SourceVault を読み込む前に式を読む。
+       文脈なしの SourceVaultMailAddSummaries は子で Global` の記号になり、何もしないまま終わっていた
+       (所有者のカーネルでは SourceVault` が $ContextPath にあるので、InputForm は文脈を省いていた)。 *)
+    exprStr = Block[{$ContextPath = {"System`"}, $Context = "ClaudeCodeRunScriptQualified`"},
+      ToString[heldExpr, InputForm]];
     StringJoin[
       "Block[{$CharacterEncoding=\"UTF-8\"}, SetDirectory[\"", pkgDir, "\"];\n",
+      $iClaudeMailJobScriptPrelude,
       "Quiet@Check[Get[\"NBAccess.wl\"],Null];\n",
       "Quiet@Check[Get[\"claudecode.wl\"],Null];\n",
       "Quiet@Check[Get[\"SourceVault.wl\"],Null];\n",
@@ -6901,6 +7409,9 @@ iClaudeMailSummaryRunScript[jobDir_String, heldExpr_] :=
           "Quiet@Check[ClaudeCode`Private`$iMSR[\"Processed\"], \"?\"]], ",
         "\"RemainingPending\"->Quiet@Check[ClaudeCode`Private`$iMSR[\"Batch\"][\"RemainingPending\"], ",
           "Quiet@Check[ClaudeCode`Private`$iMSR[\"RemainingPending\"], \"?\"]], ",
+        (* 2026-12-14: 取得の新しいメールの数と、失敗した段の数 (ClaudeSubmitMailJob の通知が読む。無ければ "?") *)
+        "\"New\"->Replace[Quiet@Check[ClaudeCode`Private`$iMSR[\"New\"], \"?\"], Except[_Integer] -> \"?\"], ",
+        "\"Failed\"->Replace[Quiet@Check[ClaudeCode`Private`$iMSR[\"Failed\"], \"?\"], Except[_Integer] -> \"?\"], ",
         "\"ResultStr\"->ToString[ClaudeCode`Private`$iMSR, InputForm]|>, \"JSON\"], Null];\n",
       "];\n"]];
 
@@ -6928,6 +7439,69 @@ iClaudeMailSummaryNotify[nb_, jid_String, d_] :=
         NBAccess`NBWritePrintNotice[nb, msg, color]]],
     Null];
 
+(* 2026-12-14: ClaudeSubmitMailJob で始めたジョブ (info に "Label" がある) の完了の通知。
+   d は done.json (New / Processed / RemainingPending / Failed)、子が印を残さずに終わったときは <|"Died" -> True|>。
+   info の "FollowUp" (HoldComplete[式]) があれば、その式を入力セルに書いて評価するボタンを付ける
+   (保存プロンプト「新着メール」では、取得と要約のあとの一覧の表示)。 *)
+iClaudeMailJobNotify[info_Association, d_] :=
+  Quiet @ Check[
+    Module[{nb = Lookup[info, "Nb", None], label, fu = Lookup[info, "FollowUp", None],
+            num, died, failedN, msg, color, fb},
+      label = Replace[Lookup[info, "Label", ""], Except[_String] -> ""];
+      num[k_] := With[{v = If[AssociationQ[d], Lookup[d, k, "?"], "?"]},
+        If[IntegerQ[v], ToString[v], "?"]];
+      died = AssociationQ[d] && TrueQ[Lookup[d, "Died", False]];
+      failedN = If[AssociationQ[d], Lookup[d, "Failed", "?"], "?"];
+      Which[
+        died,
+          msg = "\:26a0\:fe0f " <> label <> " の別プロセスが、終わりの印 (done.json) を残さずに終わりました" <>
+            " (ライセンスの席の不足・起動の失敗・時間切れが考えられます)。途中まで保存されたものは一覧に出ます。";
+          color = RGBColor[0.8, 0.4, 0],
+        IntegerQ[failedN] && failedN > 0,
+          msg = "\:26a0\:fe0f " <> label <> " が終わりましたが、" <> ToString[failedN] <>
+            " 段が失敗しました (取得なら IMAP の接続、要約なら LLM)。新しいメール " <> num["New"] <>
+            " 件・要約 " <> num["Processed"] <> " 件。";
+          color = RGBColor[0.8, 0.4, 0],
+        True,
+          msg = "\:2705 " <> label <> " が終わりました: 新しいメール " <> num["New"] <> " 件・要約 " <>
+            num["Processed"] <> " 件 (未要約の残り " <> num["RemainingPending"] <> " 件)。";
+          color = RGBColor[0.15, 0.45, 0.3]];
+      If[! MatchQ[nb, _NotebookObject], Return[msg, Module]];
+      If[MatchQ[fu, HoldComplete[_]] && Length[DownValues[NBAccess`NBWriteDynamicCell]] > 0,
+        fb = Replace[fu, HoldComplete[e_] :> MakeBoxes[e, StandardForm]];
+        (* 書き込む先は押したときのボタンのノート (保存して開き直したノートでも効くように、値の NotebookObject を持たない) *)
+        With[{fbx = fb},
+          NBAccess`NBWriteDynamicCell[nb,
+            ToBoxes[Row[{Style[msg, Bold, color, 11], "  ",
+              Button[Style["最新の一覧を表示", 11],
+                NBAccess`NBWriteInputCellAndMaybeEvaluate[ButtonNotebook[], fbx, True],
+                Method -> "Queued"]}]],
+            "claudecode-notice"]],
+        If[Length[DownValues[NBAccess`NBWritePrintNotice]] > 0,
+          NBAccess`NBWritePrintNotice[nb, msg, color]]];
+      msg],
+    Null];
+
+(* 2026-12-14: 完了のときにメインのカーネルで評価する式 (info の "OnDone" = HoldComplete[式])。
+   保存プロンプト「新着メール」では、子が書き直したシャードをメモリに読み直す (古いメモリの内容で上書きしないため)。 *)
+iClaudeMailJobOnDone[info_Association] :=
+  With[{od = Lookup[info, "OnDone", None]},
+    If[MatchQ[od, HoldComplete[_]],
+      Quiet @ Check[TimeConstrained[ReleaseHold[od], 60, $TimedOut], $Failed],
+      Null]];
+iClaudeMailJobOnDone[_] := Null;
+
+(* 2026-12-14: 共有 tick の DueFn。ジョブが無い (登録を外す回)・done.json がある・子が終わっている、のどれかのときだけ True。
+   それ以外の回は FE probe も tickFn も回さない (子が最長 60 分動く間、3 秒ごとに FE に触らない。
+   11-28 と 12-08 の FE フリーズは tick の FE probe との待ち合いだった)。カーネルの中だけで判定する。 *)
+iClaudeMailSummaryPollDueQ[] :=
+  Module[{jobs = $iClaudeMailSummaryJobs},
+    If[! AssociationQ[jobs] || Length[jobs] === 0, Return[True, Module]];
+    AnyTrue[Values[jobs],
+      Function[info,
+        FileExistsQ[FileNameJoin[{Lookup[info, "JobDir", ""], "done.json"}]] ||
+        Quiet @ Check[ToString[ProcessStatus[Lookup[info, "Proc", Null]]], "Running"] === "Finished"]]];
+
 (* poll tick: 各ジョブの done.json を見て完了したら通知+登録解除。
    done.json が無く子プロセスが既に死んでいれば (席枯渇で起動失敗等)、
    失敗扱いで通知し永久待機を防ぐ。 *)
@@ -6946,7 +7520,10 @@ iClaudeMailSummaryPollTick[] :=
                 (* 2026-11-18: Import[_, "JSON"] gives a list of rules; the notice reads an Association. Without this
                    the notice said "? made (? left)" although done.json had the numbers. *)
                 d = iClaudeDoneJSON[donePath];
-                iClaudeMailSummaryNotify[Lookup[info, "Nb", None], jid, d];
+                iClaudeMailJobOnDone[info];
+                If[StringQ[Lookup[info, "Label", None]],
+                  iClaudeMailJobNotify[info, d],
+                  iClaudeMailSummaryNotify[Lookup[info, "Nb", None], jid, d]];
                 iClaudeFreezeLog["mailsum-done", jid];
                 iClaudeSeatRelease[Lookup[info, "SeatToken", None]];
                 $iClaudeMailSummaryJobs = KeyDrop[$iClaudeMailSummaryJobs, jid],
@@ -6954,8 +7531,12 @@ iClaudeMailSummaryPollTick[] :=
                 st = Quiet @ Check[
                   ToString[ProcessStatus[Lookup[info, "Proc", Null]]], "Running"];
                 If[st === "Finished",
-                  iClaudeMailSummaryNotify[Lookup[info, "Nb", None], jid,
-                    <|"Failed" -> True|>];
+                  (* 印が無くても、子は途中で保存している (要約は 3 件ごと)。読み直しは同じようにする *)
+                  iClaudeMailJobOnDone[info];
+                  If[StringQ[Lookup[info, "Label", None]],
+                    iClaudeMailJobNotify[info, <|"Died" -> True|>],
+                    iClaudeMailSummaryNotify[Lookup[info, "Nb", None], jid,
+                      <|"Failed" -> True|>]];
                   iClaudeFreezeLog["mailsum-died", jid];
                   iClaudeSeatRelease[Lookup[info, "SeatToken", None]];
                   $iClaudeMailSummaryJobs = KeyDrop[$iClaudeMailSummaryJobs, jid]]]]],
@@ -6966,19 +7547,24 @@ iClaudeEnsureMailSummaryPoll[] :=
   If[Length[DownValues[ClaudeRegisterPollingTick]] > 0,
     Quiet @ Check[
       ClaudeRegisterPollingTick["mail-summary-poll",
-        Function[Null, iClaudeMailSummaryPollTick[]]], Null]];
+        Function[Null, iClaudeMailSummaryPollTick[]],
+        "DueFn" -> Function[Null, iClaudeMailSummaryPollDueQ[]]], Null]];
 
 (* held expr を別プロセス wolframscript で実行する。FE は塞がない。
    同時1ジョブ制限 (席1つ分)。返り値は常に Submitted->True (mail head は
-   sync に落とさない=フリーズさせない)。 *)
-iClaudeSpawnMailSummaryJob[heldExpr_, nb_] :=
-  Module[{running, jobId, jobDir, script, scriptPath, exe, proc, seat},
+   sync に落とさない=フリーズさせない)。
+   2026-12-14: 3 つ目の引数 extra (ClaudeSubmitMailJob から) はジョブの控えに足す
+   ("Label" / "OnDone" / "FollowUp")。"DeadlineSeconds" は監督の締め切りと席の TTL (既定 900 秒)。 *)
+iClaudeSpawnMailSummaryJob[heldExpr_, nb_] := iClaudeSpawnMailSummaryJob[heldExpr, nb, <||>];
+iClaudeSpawnMailSummaryJob[heldExpr_, nb_, extra_Association] :=
+  Module[{running, jobId, jobDir, script, scriptPath, exe, proc, seat, deadline},
+    deadline = Replace[Lookup[extra, "DeadlineSeconds", 900], Except[_Integer?Positive] -> 900];
     running = If[AssociationQ[$iClaudeMailSummaryJobs],
       Select[$iClaudeMailSummaryJobs,
         ! FileExistsQ[FileNameJoin[{Lookup[#, "JobDir", ""], "done.json"}]] &],
       <||>];
     If[AssociationQ[running] && Length[running] > 0,
-      Return[<|"Submitted" -> True, "JobID" -> First[Keys[running]],
+      Return[<|"Submitted" -> True, "JobID" -> First[Keys[running]], "AlreadyRunning" -> True,
         "Note" -> "\:65e2\:306b\:30e1\:30fc\:30eb\:8981\:7d04\:30b8\:30e7\:30d6\:304c 1 \:4ef6\:5b9f\:884c\:4e2d\:3067\:3059\:3002\:5b8c\:4e86\:3092\:304a\:5f85\:3061\:304f\:3060\:3055\:3044\:3002"|>, Module]];
     jobId = "mailsum-" <> ToString[UnixTime[]] <> "-" <>
       IntegerString[RandomInteger[{16^^100000, 16^^FFFFFF}], 16];
@@ -6994,7 +7580,7 @@ iClaudeSpawnMailSummaryJob[heldExpr_, nb_] :=
        FE+常駐で capacity=1 のトポロジーでは 40+Reserve 1 だと恒久 NoSeat)。
        自動バッチ経路は autotrigger 側の席ゲートが上流で防ぐ。 *)
     seat = iClaudeSeatTryAcquire["MailSummary", "Priority" -> 90,
-      "TTLSeconds" -> 900, "JobId" -> jobId];
+      "TTLSeconds" -> deadline, "JobId" -> jobId];
     If[FailureQ[seat],
       iClaudeFreezeLog["mailsum-seat-denied", jobId];
       Return[<|"Submitted" -> False, "Deferred" -> True, "Error" -> "NoSeat",
@@ -7006,7 +7592,7 @@ iClaudeSpawnMailSummaryJob[heldExpr_, nb_] :=
     proc = iClaudeSupervisedStart[{exe, "-file", scriptPath}, "MailSummary",
       "JobId" -> jobId, "DoneMarker" -> FileNameJoin[{jobDir, "done.json"}],
       "SeatToken" -> Lookup[seat, "Token", None],
-      "DeadlineSeconds" -> 900];
+      "DeadlineSeconds" -> deadline];
     If[proc === $Failed,
       iClaudeSeatRelease[seat];   (* spawn 失敗 → 即返却 (spec 01 §5.1) *)
       iClaudeFreezeLog["mailsum-spawn-failed", jobId];
@@ -7015,11 +7601,11 @@ iClaudeSpawnMailSummaryJob[heldExpr_, nb_] :=
           "JobId" -> jobId|>, "error"];
       Return[<|"Submitted" -> True, "Error" -> "StartProcessFailed",
         "Note" -> "\:5225\:30d7\:30ed\:30bb\:30b9 (wolframscript) \:306e\:8d77\:52d5\:306b\:5931\:6557\:3057\:307e\:3057\:305f\:3002"|>, Module]];
-    $iClaudeMailSummaryJobs[jobId] = <|"JobDir" -> jobDir,
+    $iClaudeMailSummaryJobs[jobId] = Join[KeyDrop[extra, "DeadlineSeconds"], <|"JobDir" -> jobDir,
       "Nb" -> nb, "Started" -> AbsoluteTime[], "Proc" -> proc,
-      "SeatToken" -> Lookup[seat, "Token", None]|>;
+      "SeatToken" -> Lookup[seat, "Token", None]|>];
     iClaudeEnsureMailSummaryPoll[];
-    iClaudeFreezeLog["mailsum-spawn", jobId];
+    iClaudeFreezeLog["mailsum-spawn", jobId <> If[StringQ[Lookup[extra, "Label", None]], " labeled", ""]];
     <|"Submitted" -> True, "JobID" -> jobId, "JobDir" -> jobDir,
       "Note" -> "\:30e1\:30fc\:30eb\:8981\:7d04\:3092\:5225\:30d7\:30ed\:30bb\:30b9\:3067\:958b\:59cb\:3057\:307e\:3057\:305f\:3002FE \:306f\:585e\:304e\:307e\:305b\:3093\:3002\:5b8c\:4e86\:6642\:306b\:901a\:77e5\:3057\:307e\:3059\:3002"|>
   ];
@@ -7036,7 +7622,30 @@ ClaudeCode`ClaudeGenerateMailSummaries[mbox_String, n : Except[_Rule] : 10,
     iClaudeSpawnMailSummaryJob[
       HoldComplete[
         SourceVault`SourceVaultMailAddSummaries[m, p, "Limit" -> lim, Sequence @@ o]],
-      Quiet @ Check[EvaluationNotebook[], None]]];
+      Quiet @ Check[EvaluationNotebook[], None],
+      (* 2026-12-14: 終わったら子が書いた要約をメモリに読み直す (通知はこれまでどおり) *)
+      <|"OnDone" -> HoldComplete[iClaudeMailReloadMBox[m]]|>]];
+
+(* 2026-12-14: 保存プロンプト「新着メール」で FE が固まった件 (12-13 22:47〜23:01、所有者の FE)。
+   保存した式 (FetchNew; AddSummaries; EnsureLoaded; View) を ClaudeEval がメインのカーネルで同期に評価し、
+   IMAP と LLM 59 回で 14 分ふさいだ。その間にパレットの同期の Dynamic が時間切れになり「動的評価の放棄」が出た。
+   SourceVault の SourceVaultRunPrimaryRoute は、重いメールの段だけをこれで別プロセスに回し、一覧はすぐ出す。 *)
+ClaudeCode`ClaudeSubmitMailJob::usage =
+  "ClaudeSubmitMailJob[HoldComplete[expr], opts] は expr を別プロセス (wolframscript、SourceVault を読み込む) で評価し、すぐに返る。FE は塞がない。終わると notebook に通知を書く。opts: \"Notebook\" (Automatic = EvaluationNotebook[])、\"Label\" (通知の見出し、例 \"univ の新着メールの取得と要約\")、\"OnDone\" -> HoldComplete[式] (終わったときにこのカーネルで評価する。例: 書き直されたシャードの読み直し)、\"FollowUp\" -> HoldComplete[式] (通知に、その式を入力セルに書いて評価するボタンを付ける)、\"DeadlineSeconds\" (既定 3600、過ぎると監督が止める)。同時に動くのはメールの要約のジョブと合わせて 1 本。返り値 <|\"Submitted\" -> True|False, \"JobID\", \"Note\", \"Error\" (\"NoSeat\" / \"StartProcessFailed\"), \"AlreadyRunning\"|>。子は記号を文脈付きで受け取る。";
+Options[ClaudeCode`ClaudeSubmitMailJob] = {"Notebook" -> Automatic, "Label" -> Automatic,
+  "OnDone" -> None, "FollowUp" -> None, "DeadlineSeconds" -> 3600};
+ClaudeCode`ClaudeSubmitMailJob[held_HoldComplete, opts : OptionsPattern[]] :=
+  Module[{nb, label, od, fu, dl},
+    nb = Replace[OptionValue[ClaudeCode`ClaudeSubmitMailJob, {opts}, "Notebook"],
+      Automatic :> Quiet @ Check[EvaluationNotebook[], None]];
+    label = Replace[OptionValue[ClaudeCode`ClaudeSubmitMailJob, {opts}, "Label"],
+      Except[_String] -> "メールの別プロセスの仕事"];
+    od = Replace[OptionValue[ClaudeCode`ClaudeSubmitMailJob, {opts}, "OnDone"], Except[HoldComplete[_]] -> None];
+    fu = Replace[OptionValue[ClaudeCode`ClaudeSubmitMailJob, {opts}, "FollowUp"], Except[HoldComplete[_]] -> None];
+    dl = Replace[OptionValue[ClaudeCode`ClaudeSubmitMailJob, {opts}, "DeadlineSeconds"], Except[_Integer?Positive] -> 3600];
+    iClaudeSpawnMailSummaryJob[held, nb,
+      <|"Label" -> label, "OnDone" -> od, "FollowUp" -> fu, "DeadlineSeconds" -> dl|>]];
+ClaudeCode`ClaudeSubmitMailJob[___] := <|"Submitted" -> False, "Error" -> "BadArguments"|>;
 
 (* ════════════════════════════════════════════════════════
    2026-06-25 fix ①: 新着メール FETCH の非ブロック化。
@@ -7110,8 +7719,29 @@ iClaudeMailFetchNotify[nb_, mbox_String, d_] :=
         NBAccess`NBWritePrintNotice[nb, msg, color]]],
     Null];
 
+(* 2026-12-14: 取得の子が書き直した mbox の月を、このカーネルのメモリに読み直す (保存プロンプトの OnDone と同じ
+   SourceVault の iSVMDReloadLoadedShards。未保存の変更がある月は読み直さない)。SourceVault が無ければ何もしない。
+   記号は名前で探す (完全修飾で書くと、SourceVault を読み込む前に空の双子ができる)。 *)
+iClaudeMailReloadMBox[mbox_String] :=
+  With[{f = "SourceVault`Private`iSVMDReloadLoadedShards"},
+    If[Names[f] =!= {} && Length[DownValues[Evaluate[Symbol[f]]]] > 0,
+      Quiet @ Check[TimeConstrained[Symbol[f][mbox], 60, $TimedOut], $Failed],
+      <|"Status" -> "Skipped", "Reason" -> "NoMaildb"|>]];
+iClaudeMailReloadMBox[_] := <|"Status" -> "Skipped"|>;
+
+(* 2026-12-14: 共有 tick の DueFn (要約のジョブと同じ)。ジョブが無い・done.json がある・子が終わっている回だけ True。
+   取得の子が動いている間は FE probe も tickFn も回さない。 *)
+iClaudeMailFetchPollDueQ[] :=
+  Module[{jobs = $iClaudeMailFetchJobs},
+    If[! AssociationQ[jobs] || Length[jobs] === 0, Return[True, Module]];
+    AnyTrue[Values[jobs],
+      Function[info,
+        FileExistsQ[FileNameJoin[{Lookup[info, "JobDir", ""], "done.json"}]] ||
+        Quiet @ Check[ToString[ProcessStatus[Lookup[info, "Proc", Null]]], "Running"] === "Finished"]]];
+
 (* poll tick: done.json を見て完了通知 + 登録解除。子プロセスが done.json を
-   残さず死んだら失敗扱いで通知し永久待機を防ぐ。 *)
+   残さず死んだら失敗扱いで通知し永久待機を防ぐ。
+   2026-12-14: どちらの終わり方でも、先に mbox の月を読み直す (子は途中でも保存している)。 *)
 iClaudeMailFetchPollTick[] :=
   Quiet @ Check[
     Module[{jobs = $iClaudeMailFetchJobs},
@@ -7125,6 +7755,7 @@ iClaudeMailFetchPollTick[] :=
             Which[
               FileExistsQ[donePath],
                 d = iClaudeDoneJSON[donePath];
+                iClaudeMailReloadMBox[Lookup[info, "MBox", None]];
                 iClaudeMailFetchNotify[Lookup[info, "Nb", None], Lookup[info, "MBox", "?"], d];
                 iClaudeFreezeLog["mailfetch-done", jid];
                 iClaudeSeatRelease[Lookup[info, "SeatToken", None]];
@@ -7133,6 +7764,7 @@ iClaudeMailFetchPollTick[] :=
                 st = Quiet @ Check[
                   ToString[ProcessStatus[Lookup[info, "Proc", Null]]], "Running"];
                 If[st === "Finished",
+                  iClaudeMailReloadMBox[Lookup[info, "MBox", None]];
                   iClaudeMailFetchNotify[Lookup[info, "Nb", None], Lookup[info, "MBox", "?"],
                     <|"Failed" -> True|>];
                   iClaudeFreezeLog["mailfetch-died", jid];
@@ -7145,7 +7777,8 @@ iClaudeEnsureMailFetchPoll[] :=
   If[Length[DownValues[ClaudeRegisterPollingTick]] > 0,
     Quiet @ Check[
       ClaudeRegisterPollingTick["mail-fetch-poll",
-        Function[Null, iClaudeMailFetchPollTick[]]], Null]];
+        Function[Null, iClaudeMailFetchPollTick[]],
+        "DueFn" -> Function[Null, iClaudeMailFetchPollDueQ[]]], Null]];
 
 (* mbox の新着取得を別プロセスで開始 (FE 非ブロック)。同 mbox の未完了ジョブが
    あれば二重起動しない。返り値 <|"Submitted"->_,...|>。Submitted->False のとき
@@ -7543,8 +8176,36 @@ iClaudeTickSuppressible[entry_] :=
 If[! ValueQ[$ClaudeTickHandlerTimeLimit], $ClaudeTickHandlerTimeLimit = 60];
 $iClaudeTickTimedOut = "__tickTimedOut__";
 
-iClaudeFEResponsiveQ[] :=
-  If[$FrontEnd === Null, True,   (* headless: FE 競合は存在しない *)
+(* 2026-12-16: 割り込まれた側の評価が FE へ書いている途中か (外側が CallFrontEnd)。
+   strixhalo128 の 14:54 のフリーズで、止まったカーネルのスタックを読んで分かった待ち合いの中身: カーネルが FE へ
+   大きな式 (Dynamic の結果など) を書いている途中でリンクのバッファが一杯になると、MLPut... の待ちの間に
+   ScheduledTask が走る。そこから FE を呼ぶ (下の probe も) と、カーネルは返事を、FE は書きかけの式の残りを
+   待って、どちらも進まない。TimeConstrained では切れない。この日に止めたのは SlideWorkflow の tick だが、
+   共有 tick の probe で止まった過去の件 (11-18・11-28・12-08) も同じ形と見られる。割り込まれた側は Stack[] に見えるので、
+   途中なら probe も送らず「塞がっている」と答える。再現: test codes/fe_write_interrupt_test.wls *)
+iClaudeFETalkingQ[] :=
+  IntersectingQ[Stack[], {MathLink`CallFrontEnd, MathLink`CallFrontEndHeld}];
+
+(* 2026-12-16: 1 回きりのタスクの本体を包む。書き込みの途中に割り込んでいたら、本体を走らせずに少し後のタスクへ回す
+   (0.5 秒、10 回を超えたら 2 秒ごと。諦めない: 承認の後の表示・機密の印・予約した ClaudeEval など、捨てられないもの)。
+   繰り返しのタスクは、その回を飛ばすだけでよいので iClaudeFETalkingQ を直接見る。
+   素の SessionSubmit[式] は書き込みの途中には割り込まない (評価が終わってから走る。WL 15.0 で実測) ので包まない。
+   freeze log には、初めて回したとき (task-deferred-fewrite) と、その後に始まったとき (task-resumed-fewrite) だけ書く *)
+SetAttributes[iClaudeWhenFEFree, HoldFirst];
+iClaudeWhenFEFree[body_, label_String : "task", n_Integer : 0] :=
+  If[iClaudeFETalkingQ[],
+    If[n === 0, iClaudeFreezeLog["task-deferred-fewrite", label]];
+    If[! MatchQ[Quiet @ Check[
+          SessionSubmit[ScheduledTask[iClaudeWhenFEFree[body, label, n + 1], {If[n < 10, 0.5, 2.]}]], $Failed], _TaskObject],
+      iClaudeFreezeLog["task-deferred-fewrite-failed", label]];
+    Null,
+    If[n > 0, iClaudeFreezeLog["task-resumed-fewrite", label <> " after " <> ToString[n]]];
+    body];
+
+iClaudeFEResponsiveQ[] := Which[
+  $FrontEnd === Null, True,   (* headless: FE 競合は存在しない *)
+  iClaudeFETalkingQ[], False,
+  True,
     TrueQ[Quiet @ Check[
       TimeConstrained[(CurrentValue[$FrontEnd, "MachineID"]; True),
         0.5, False],
@@ -7579,7 +8240,7 @@ iClaudeWeakValue[name_String] :=
    次の呼び出しでは引き直す (上の注)。2026-10-30 に claudecode.wl の 24 か所を置き換えた *)
 iClaudeSymbolByName[name_String] := Symbol[name];
 iClaudeFEHeldExternallyQ[] :=
-  iClaudeFEHeldQ[] ||
+  iClaudeFEHeldQ[] || iClaudeFETalkingQ[] ||
     With[{v = Quiet[iClaudeWeakValue["SourceVault`$SourceVaultRealtimeHoldFE"]]},
       TrueQ[v] || v === Missing["Unresolved"]];
 
@@ -7604,8 +8265,9 @@ iClaudeTickHeldNote[held_] := Which[
   held && $iClaudeTickHeldSince === None,
     $iClaudeTickHeldSince = AbsoluteTime[];
     iClaudeFreezeLog["tick-held-skip",
-      If[iClaudeFEHeldQ[], "FE held by a claudecode palette button",
-        "FE held by another package's button"]],
+      Which[iClaudeFEHeldQ[], "FE held by a claudecode palette button",
+        iClaudeFETalkingQ[], "interrupted a write to the FE",
+        True, "FE held by another package's button"]],
   ! held && $iClaudeTickHeldSince =!= None,
     iClaudeFreezeLog["tick-held-resume",
       ToString[Round[AbsoluteTime[] - $iClaudeTickHeldSince, 0.1]] <> "s"];
@@ -8385,7 +9047,8 @@ iLLMBreakpointSyncFromNotebook[nb_] := Quiet @ Check[
     Module[{v = TimeConstrained[
         CurrentValue[nb, {TaggingRules, "claudecode", "paletteBreakPtr"}],
         0.5, $TimedOut]},
-      If[MatchQ[v, True | False], $ClaudeLLMBreakpoint = v]]],
+      If[MatchQ[v, True | False], $ClaudeLLMBreakpoint = v]];
+    iTrainingSyncFromNotebook[nb]],   (* 2026-12-20: 学習利用の可否も同じ入口で同期 *)
   Null];
 
 (* CLI 経路: プロンプト本文の「添付ファイル: <path>」行 (iNormalizePrompt の
@@ -8776,6 +9439,7 @@ iMakeBat[promptFile_String, outFile_String, imageDirs_List:{},
          "chcp 65001 > nul\r\n" <>
          iClaudeEnvResetBatchLines[] <>
          "cd /d \"" <> workDir <> "\"\r\n" <>
+         iTrainingBatchLines[batFile, outFile, $iMakeBatOutputFormat === "json", workDir] <>   (* 2026-12-20: 従来の経路なら空 *)
          iClaudeCallPrefix[] <>
          "\"" <> $ClaudeExe <> "\" --print" <>
          If[$iMakeBatOutputFormat === "json", " --output-format json", ""] <>
@@ -8856,6 +9520,7 @@ iMakeBatStreamJson[promptFile_String, outFile_String, imageDirs_List:{},
          "chcp 65001 > nul\r\n" <>
          iClaudeEnvResetBatchLines[] <>
          "cd /d \"" <> workDir <> "\"\r\n" <>
+         iTrainingBatchLines[batFile, outFile, True, workDir] <>   (* 2026-12-20: 従来の経路なら空 *)
          iClaudeCallPrefix[] <>
          "\"" <> $ClaudeExe <> "\" --print" <>
          " --output-format stream-json" <>
@@ -8989,9 +9654,23 @@ iStderrErrorText[___] := "Error: (no detail)";
 iStreamJsonResultErrorText[j_Association] :=
   Module[{status = Lookup[j, "api_error_status", None],
           code = Lookup[j, "api_error_code", None],
-          res = Lookup[j, "result", None], msg},
+          res = Lookup[j, "result", None], msg, off},
     If[! (TrueQ[Lookup[j, "is_error", False]] ||
           (IntegerQ[status] && status >= 400)), Return[None]];
+    (* 2026-12-20: 学習を許さない設定で、バッチが送信前に止めた *)
+    off = If[StringQ[res],
+      StringCases[res, StartOfString ~~ "[training-off:" ~~ c : LetterCharacter .. ~~ "]" :> c, 1], {}];
+    If[off =!= {}, Return["Error: " <> iTrainingBlockedMessage[First[off]], Module]];
+    If[StringQ[res] && StringContainsQ[res, "Fix external API key"],
+      Return["Error: " <> StringTrim[res] <>
+        iL["\n\[RightArrow] 学習に使わせない設定で使う ANTHROPIC_API_KEY が無効です。キーを登録し直してください。",
+           "\n\[RightArrow] The ANTHROPIC_API_KEY used when training is not allowed is invalid. Register it again."],
+        Module]];
+    If[StringQ[res] && StringContainsQ[res, "API usage limits"],
+      Return["Error: " <> StringTrim[res] <>
+        iL["\n\[RightArrow] 登録した API キー側の利用上限です (上限は Claude Console で設定されています)。契約ログインの制限ではありません。",
+           "\n\[RightArrow] This is the limit of the registered API key (set in the Claude Console), not of the subscription login."],
+        Module]];
     msg = Which[
       StringQ[res] && StringTrim[res] =!= "", StringTrim[res],
       StringQ[code], "API Error: " <> code,
@@ -9181,6 +9860,7 @@ iMakeBatVerbose[promptFile_String, outFile_String, logFile_String] :=
          "chcp 65001 > nul\r\n" <>
          iClaudeEnvResetBatchLines[] <>
          "cd /d \"" <> workDir <> "\"\r\n" <>
+         iTrainingBatchLines[batFile, outFile, False, workDir] <>   (* 2026-12-20: 従来の経路なら空 *)
          iClaudeCallPrefix[] <>
          "\"" <> $ClaudeExe <> "\" --print --verbose" <>
          Which[
@@ -9302,7 +9982,7 @@ iClaudeQueryAsyncWithProgress[prompt_, callback_, nb_NotebookObject,
            少なくとも事後に追えるようにする。 *)
         If[Quiet @ Check[
              SessionSubmit[ScheduledTask[
-               iClaudeQueryAsyncWithProgress[p1, c1, n1, e1, j1, f1, x1, d1],
+               iClaudeWhenFEFree[iClaudeQueryAsyncWithProgress[p1, c1, n1, e1, j1, f1, x1, d1], "job-retry"],
                {5, 1}]]; True,
              False] =!= True,
           iClaudeFreezeLog["job-retry-submit-failed", ToString[j1]];
@@ -9331,9 +10011,10 @@ iClaudeQueryAsyncWithProgress[prompt_, callback_, nb_NotebookObject,
       Close[strm]
     ];
 
-    batFile   = iMakeBatStreamJson[promptFile, outFile,
-      Join[norm["imageDirs"], extraImageDirs], excludeRead, excludeDirs];
-    proc      = StartProcess[{"cmd", "/c", batFile}];
+    batFile   = Block[{$iTrainingNotebook = nb},
+      iMakeBatStreamJson[promptFile, outFile,
+        Join[norm["imageDirs"], extraImageDirs], excludeRead, excludeDirs]];
+    proc      = iTrainingLaunch[batFile, StartProcess[{"cmd", "/c", batFile}]];
     startTime = AbsoluteTime[];
 
     (* $claudeProgress \:306b\:30ea\:30c3\:30c1\:60c5\:5831\:3092\:683c\:7d0d
@@ -9572,8 +10253,9 @@ iClaudeQueryAsyncWithProgress[prompt_, callback_, nb_NotebookObject,
                 If[Head[deferred] === Function,
                   RunScheduledTask[
                     Quiet[RemoveScheduledTask[$ScheduledTask]];
-                    Quiet @ deferred[];
-                    $iDeferredWork = KeyDrop[$iDeferredWork, jid],
+                    iClaudeWhenFEFree[
+                      Quiet @ deferred[];
+                      $iDeferredWork = KeyDrop[$iDeferredWork, jid], "deferred-work"],
                     {0.1}]]]
           ]
         ]
@@ -10708,6 +11390,7 @@ iExtractRateLimitInfo[text_String] :=
         info = <|
           "Detected"   -> DateObject[],
           "Source"     -> "result",
+          "APIKeyRoute" -> StringContainsQ[text, "\"apiKeySource\":\"ANTHROPIC_API_KEY\""],
           "HttpStatus" -> Lookup[parsed, "api_error_status", None],
           "Message"    -> Lookup[parsed, "result",
                             Lookup[parsed, "error", None]],
@@ -10744,7 +11427,7 @@ If[!ValueQ[$iLastRateLimitInfo], $iLastRateLimitInfo = None];
 iRateLimitProviderKey[modelSpec_] :=
   Module[{spec},
     spec = Quiet @ Check[iResolveDefaultModelSpec[modelSpec], modelSpec];
-    If[ListQ[spec] && Length[spec] >= 1 && StringQ[spec[[1]]],
+    iTrainingLimitKey @ If[ListQ[spec] && Length[spec] >= 1 && StringQ[spec[[1]]],
       ToLowerCase[spec[[1]]],
       "claudecode"]];
 iRateLimitProviderKey[] := iRateLimitProviderKey[Automatic];
@@ -10770,7 +11453,9 @@ iRateLimitInfoActiveQ[_] := False;
 iRateLimitInfoProviderKey[info_Association] :=
   Module[{src = ToLowerCase[ToString[Lookup[info, "Source", ""]]]},
     If[MemberQ[{"rate_limit_event", "result"}, src],
-      "claudecode",
+      (* 2026-12-20: API キーで送った応答の制限は契約ログインのものではない。応答が届く頃には
+         別のノートブックの設定になっていることがあるので、応答自身の記録 (init 行) で決める *)
+      If[TrueQ[Lookup[info, "APIKeyRoute", False]], "anthropic", "claudecode"],
       iRateLimitProviderKey[]]];
 iRateLimitInfoProviderKey[_] := iRateLimitProviderKey[];
 
@@ -12083,7 +12768,7 @@ iClaudeQueryRaw[prompt_] := Module[
   batFile = Block[{$iMakeBatOutputFormat = "json"},
     iMakeBat[promptFile, outFile, norm["imageDirs"]]];
   t0 = AbsoluteTime[];
-  res = TimeConstrained[RunProcess[{"cmd", "/c", batFile}, All], $ClaudeTimeout, "TIMEOUT"];
+  res = TimeConstrained[iTrainingRunBat[batFile], $ClaudeTimeout, "TIMEOUT"];
   dur = Round[1000 (AbsoluteTime[] - t0)];
   Quiet[DeleteFile[batFile]];
   Quiet[DeleteFile[promptFile]];
@@ -12139,7 +12824,7 @@ iClaudeQueryRawNonBlocking[prompt_, timeoutSpec_:Automatic] := Module[
 
   batFile   = Block[{$iMakeBatOutputFormat = "json"},
     iMakeBat[promptFile, outFile, norm["imageDirs"]]];
-  proc      = StartProcess[{"cmd", "/c", batFile}];
+  proc      = iTrainingLaunch[batFile, StartProcess[{"cmd", "/c", batFile}]];
   startTime = AbsoluteTime[];
 
   (* Pause \:30dd\:30fc\:30ea\:30f3\:30b0: \:30d5\:30ed\:30f3\:30c8\:30a8\:30f3\:30c9\:306f\:30d6\:30ed\:30c3\:30af\:3057\:306a\:3044 *)
@@ -12331,7 +13016,10 @@ $iClaudeAuthFixHint =
   "Claude CLI の認証が切れています (OAuth セッション期限切れ)。" <>
   "ターミナルで claude を起動し /login で再認証してから再実行してください。";
 
+(* 2026-12-20: "Fix external API key" は学習を許さない設定で渡した API キーの誤り。
+   契約ログインの期限切れではないので、/login を促す記録・ガードの対象にしない *)
 iIsAuthFailureResponse[response_String] :=
+  ! StringContainsQ[response, "Fix external API key"] &&
   StringContainsQ[response,
     "OAuth session expired" | "Failed to authenticate" |
     "\"error\":\"authentication_failed\"" |
@@ -12391,7 +13079,8 @@ iDocUsesClaudeCLIQ[] :=
 (* 投入前ゲート: 認証切れなら 1 件も投入せずに中断して再ログインを促す。 *)
 iDocAuthPreflightOK[nb_] :=
   Module[{st},
-    If[!iDocUsesClaudeCLIQ[], Return[True, Module]];
+    (* 2026-12-20: API キー経路は契約ログインを使わない *)
+    If[!iDocUsesClaudeCLIQ[] || iTrainingRoute["claudecode", nb] === "APIKey", Return[True, Module]];
     st = Quiet @ Check[ClaudeAuthStatus[], None];
     If[!AssociationQ[st], Return[True, Module]];
     nbPrint[nb, Style["⛔ " <> $iClaudeAuthFixHint <> " (" <>
@@ -15328,7 +16017,7 @@ iToolLoopSubmitRound[id_String] :=
       "Body" -> bodyBytes|>];
     $iToolLoopJobs[id, "task"] = URLSubmit[req,
       HandlerFunctions -> <|
-        "BodyReceived" -> Function[a, iToolLoopOnBody[id, a]],
+        "BodyReceived" -> Function[a, iClaudeWhenFEFree[iToolLoopOnBody[id, a], "toolloop-body"]],
         "ConnectionFailed" -> Function[a,
           $iToolLoopJobs[id, "status"] = "Failed";
           $iToolLoopJobs[id, "error"] =
@@ -16697,7 +17386,7 @@ iClaudeBackendAvailCompute["llamacpp", spec_List] :=
         "LoadedModels" -> ids, "BaseURL" -> url|>]];
 
 iClaudeBackendAvailCompute["claudecode", _] :=
-  Module[{rli = Quiet @ Check[ClaudeRateLimitStatus["claudecode"], None]},
+  Module[{rli = Quiet @ Check[ClaudeRateLimitStatus[iTrainingLimitKey["claudecode"]], None]},
     If[AssociationQ[rli],
       <|"Available" -> False, "Reason" -> "RateLimited",
         "ResetsAt" -> Lookup[rli, "ResetsAt", None]|>,
@@ -17386,9 +18075,22 @@ iClaudePaidModelQ[___] := False;
    headless (NotebookObject が無い) は常に False。FE に問い合わせる (ClaudeOrchestrator は
    前面評価の間に 1 回だけ呼び、tick の中からは呼ばない) *)
 iClaudePaidAPIAllowedHereQ[] :=
-  Module[{targetNb = Quiet[EvaluationNotebook[]]},
+  Module[{targetNb = If[Head[$iClaudeCallNotebook] === NotebookObject,
+      $iClaudeCallNotebook, Quiet[EvaluationNotebook[]]]},
     If[Head[targetNb] =!= NotebookObject, targetNb = Quiet[InputNotebook[]]];
     TrueQ @ Quiet @ NBAccess`NBGetNotebookPaidAPIAllowed[targetNb]];
+
+(* 2026-12-20: 同期の問い合わせを「nb からの呼び出し」として行う (documentation.wl の書き出し用)。
+   パレットのボタンの中では EvaluationNotebook[] がパレット自身になり、課金 API の許可と学習利用の
+   可否が対象のノートブックの設定と食い違う。前の呼び出しが残したセッション添付も巻き込まない。
+   許可そのものは従来どおりノートブックの設定で決まる (ここで緩めるものは無い)。 *)
+$iClaudeCallNotebook = None;
+SetAttributes[iClaudeWithCallNotebook, HoldRest];
+iClaudeWithCallNotebook[nb_NotebookObject, expr_] := (
+  If[! KeyExistsQ[$iTrainingByNotebook, nb], iTrainingSyncFromNotebook[nb]];
+  Block[{$iClaudeCallNotebook = nb, $iTrainingNotebook = nb, $iCurrentSessionAttachments = {}},
+    expr]);
+iClaudeWithCallNotebook[_, expr_] := Block[{$iCurrentSessionAttachments = {}}, expr];
 
 iQueryViaAPI[provider_String, model_String, prompt_String,
              customURL_String:"", opts:OptionsPattern[]] :=
@@ -17556,8 +18258,8 @@ iQueryWithFallback[prompt_String, useFallback_, nb_:None] :=
     response = iClaudeQueryRaw[prompt];
     If[!TrueQ[useFallback] || !iIsLimitError[response],
       Return[response]];
-    models = NBAccess`NBGetAvailableFallbackModels[
-      iResolveAccessLevel[Automatic]];
+    models = iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[
+      iResolveAccessLevel[Automatic]]];
     result = Catch[
       Do[
         provider  = fm[[1]];
@@ -17591,8 +18293,8 @@ $iFallbackLog = {};
 iQueryFallbackOnly[prompt_String, nb_NotebookObject] :=
   Module[{models, provider, model, customURL, fbResponse, result},
     $iFallbackLog = {};
-    models = NBAccess`NBGetAvailableFallbackModels[
-      iResolveAccessLevel[Automatic]];
+    models = iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[
+      iResolveAccessLevel[Automatic]]];
     result = Catch[
       Do[
         provider  = fm[[1]];
@@ -17822,9 +18524,10 @@ iCodexQueryAsyncBridge[prompt_, callback_, nb_NotebookObject] :=
     model = If[ListQ[$ClaudeModel] && Length[$ClaudeModel] >= 2,
       ToString[$ClaudeModel[[2]]], "Automatic"];
     label = "chatgptcodex/" <> model;
-    run = If[StringQ[model] && model =!= "" && model =!= "Automatic",
-      Block[{$ChatgptCodexModel = model}, iLaunchCodexExecAsync[textPrompt]],
-      iLaunchCodexExecAsync[textPrompt]];
+    run = Block[{$iTrainingNotebook = nb},
+      If[StringQ[model] && model =!= "" && model =!= "Automatic",
+        Block[{$ChatgptCodexModel = model}, iLaunchCodexExecAsync[textPrompt]],
+        iLaunchCodexExecAsync[textPrompt]]];
     If[! AssociationQ[run] || ! MatchQ[Lookup[run, "proc"], _ProcessObject],
       Module[{emsg, queue},
         emsg = "Error: codex exec could not be started (" <> label <> ")." <>
@@ -17842,9 +18545,11 @@ iCodexQueryAsyncBridge[prompt_, callback_, nb_NotebookObject] :=
       gSym = CreateScheduledTask[
         Block[{$iClaudeInLegacyTask = True},   (* BreakPtr: preemptive タスク印 *)
         With[{p = run["proc"], oFile = run["outFile"], eFile = run["errFile"],
+              cxRun = KeyTake[run, {"proc", "CodexHome"}],
               cb = callback, pNb = nb, t0 = startTime, sym = gSym,
               to = rto, lbl = label},
           Module[{status, elapsed, text, queue},
+            If[iClaudeFETalkingQ[], Return[Null, Module]];   (* 2026-12-16: FE への書き込みの途中なら次の回で *)
             elapsed = Round[AbsoluteTime[] - t0, 1];
             iSafeSetWindowStatus[pNb,
               lbl <> " querying... " <> ToString[elapsed] <> "s"];
@@ -17854,7 +18559,7 @@ iCodexQueryAsyncBridge[prompt_, callback_, nb_NotebookObject] :=
               Quiet[RemoveScheduledTask[sym]];
               iSafeSetWindowStatus[pNb, ""];
               If[status =!= "Finished",
-                Quiet[KillProcess[p]];
+                iKillRunProc[cxRun];
                 text = "Error: " <> lbl <> " timeout (" <> ToString[to] <> "s)",
                 (* answer file (--output-last-message) を読む。
                    無ければ errFile から "Error: ..." が返り fail-fast に乗る *)
@@ -18046,7 +18751,7 @@ iFallbackScheduleNext[call_, failedIdx_Integer] :=
     iClaudeFreezeLog["fallback-backoff",
       ToString[failedIdx] <> " -> " <> ToString[d] <> "s"];
     If[Quiet @ Check[
-         SessionSubmit[ScheduledTask[call, {Max[d, 0.01], 1}]]; True, False],
+         SessionSubmit[ScheduledTask[iClaudeWhenFEFree[call, "fallback-next"], {Max[d, 0.01], 1}]]; True, False],
       Null, call]];
 
 iStartFallbackAsync[prompt_String, nb_NotebookObject, callback_, models_List,
@@ -18260,6 +18965,7 @@ iStartFallbackAsync[prompt_String, nb_NotebookObject, callback_, models_List,
             jid = jobId, uj = useJob, rto = resolvedTimeout, tmo = timeout, mf = mediaFiles,
             sup = TrueQ[$iLMStudioSuppressIntegrations]},
         Module[{status, text, elapsed},
+          If[iClaudeFETalkingQ[], Return[Null, Module]];   (* 2026-12-16: FE への書き込みの途中なら次の回で *)
           (* \:65e2\:306b\:4ed6\:306e\:30e2\:30c7\:30eb\:3067\:6210\:529f\:6e08\:307f\:306a\:3089\:505c\:6b62 *)
           If[TrueQ[$iFallbackDone],
             Quiet[StopScheduledTask[sym]];
@@ -18382,6 +19088,7 @@ iFallbackToolLoopWatch[tlId_String, prompt_String, nb_NotebookObject, callback_,
             jid = jobId, uj = useJob, rto = resolvedTimeout, tmo = timeout,
             mf = mediaFiles},
         Module[{st, elapsed, text, done},
+          If[iClaudeFETalkingQ[], Return[Null, Module]];   (* 2026-12-16: FE への書き込みの途中なら次の回で *)
           If[TrueQ[$iFallbackDone],
             Quiet[StopScheduledTask[sym]];
             Quiet[RemoveScheduledTask[sym]];
@@ -19046,8 +19753,8 @@ ClaudeAbort[] :=
       If[Head[nb] === NotebookObject,
         Quiet[CurrentValue[nb, WindowStatusArea] = msg];
         RunScheduledTask[
-          Quiet[CurrentValue[nb, WindowStatusArea] = ""];
-          Quiet[RemoveScheduledTask[$ScheduledTask]],
+          Quiet[RemoveScheduledTask[$ScheduledTask]];
+          iClaudeWhenFEFree[Quiet[CurrentValue[nb, WindowStatusArea] = ""], "status-clear"],
           {2}]]]
   ];
 
@@ -19451,7 +20158,7 @@ ClaudeQuerySync[prompt_String, opts:OptionsPattern[]] :=
           (* 2026-08-06: \:65e7\:5b9f\:88c5\:306f\:3053\:3053\:3092 Module \:3067\:5305\:3093\:3067\:304a\:308a\:3001Return \:304c\:6700\:5185 Module \:304b\:3089\:3057\:304b
              \:8fd4\:3089\:305a ClaudeQuerySync \:672c\:4f53\:306f\:305d\:306e\:307e\:307e\:7d9a\:884c\:3057\:3066\:3044\:305f\:3002With \:306b\:5909\:3048\:3001
              Return \:306e\:5bfe\:8c61\:3092\:5916\:5074\:306e Module (= \:3053\:306e\:95a2\:6570) \:306b\:660e\:793a\:3059\:308b\:3002 *)
-          With[{avail = NBAccess`NBGetAvailableFallbackModels[privLevel]},
+          With[{avail = iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[privLevel]]},
             If[Length[avail] > 0,
               modelSpec = First[avail],
               Return[iL["Error: PrivacyLevel " <> ToString[privLevel] <>
@@ -19513,8 +20220,8 @@ ClaudeQuerySync[prompt_String, opts:OptionsPattern[]] :=
       progressTask = CreateScheduledTask[
         With[{pNb = nb, t0 = startTime, lbl = label},
           Module[{e = Round[AbsoluteTime[] - t0, 1]},
-            Quiet[CurrentValue[pNb, WindowStatusArea] =
-              lbl <> " " <> iL["\:306b\:554f\:3044\:5408\:308f\:305b\:4e2d... ", "querying... "] <> ToString[e] <> "s"]]],
+            If[! iClaudeFETalkingQ[], Quiet[CurrentValue[pNb, WindowStatusArea] =
+              lbl <> " " <> iL["\:306b\:554f\:3044\:5408\:308f\:305b\:4e2d... ", "querying... "] <> ToString[e] <> "s"]]]],
         1];
       Quiet[StartScheduledTask[progressTask]],
       progressTask = None];
@@ -19591,7 +20298,7 @@ ClaudeQuerySync[prompt_String, opts:OptionsPattern[]] :=
         label <> " " <> iL["\:5b8c\:4e86 ", "done "] <> ToString[elapsed] <> "s"];
       RunScheduledTask[
         With[{pNb = nb},
-          Quiet[CurrentValue[pNb, WindowStatusArea] = ""]],
+          iClaudeWhenFEFree[Quiet[CurrentValue[pNb, WindowStatusArea] = ""], "status-clear"]],
         {2}]];
 
     response
@@ -20011,11 +20718,8 @@ iClaudeQueryBgAPIMultimodal[items_List, modelSpec_, timeoutSpec_] :=
           MemberQ[{"anthropic", "openai"}, providerLower]
       ];
       If[isPaid,
-        Module[{targetNb, nbAllowed},
-          targetNb = Quiet[EvaluationNotebook[]];
-          If[Head[targetNb] =!= NotebookObject,
-            targetNb = Quiet[InputNotebook[]]];
-          nbAllowed = TrueQ @ Quiet @ NBAccess`NBGetNotebookPaidAPIAllowed[targetNb];
+        Module[{nbAllowed},
+          nbAllowed = iClaudePaidAPIAllowedHereQ[];   (* 2026-12-20: 判定を 1 か所に *)
           If[!nbAllowed,
             Return[
               "Error: \:3053\:306e\:30ce\:30fc\:30c8\:30d6\:30c3\:30af\:3067\:306f\:8ab2\:91d1 API \:547c\:3073\:51fa\:3057\:304c\:7981\:6b62\:3055\:308c\:3066\:3044\:307e\:3059 (NBAccess)\:3002\n" <>
@@ -20264,9 +20968,7 @@ iClaudeQueryBgAPIMultimodalOpenAI[items_List, providerLower_String, modelSpec_, 
     (* 課金 API (openai) はノートブックの許可を確認。ローカル provider は課金なしで素通し。
        (Return は最内 Module からしか返らないので、ここでは入れ子 Module を使わない) *)
     If[providerLower === "openai",
-      targetNb = Quiet[EvaluationNotebook[]];
-      If[Head[targetNb] =!= NotebookObject, targetNb = Quiet[InputNotebook[]]];
-      nbAllowed = TrueQ @ Quiet @ NBAccess`NBGetNotebookPaidAPIAllowed[targetNb];
+      nbAllowed = iClaudePaidAPIAllowedHereQ[];   (* 2026-12-20: 判定を 1 か所に *)
       If[!nbAllowed,
         Return["Error: このノートブックでは課金 API 呼び出しが禁止されています。\n" <>
           "要求されたモデル: {openai, " <> model <> "} (multimodal, Paid=True)。\n" <>
@@ -20582,7 +21284,6 @@ iClaudeQueryAsyncCore[prompt : (_String | _List), callback_, nb_NotebookObject,
     modelSpec = iClaudeApplyTaskClassToModel[
       OptionValue["TaskClass"], OptionValue[Model]];
     If[FailureQ[modelSpec], Return[modelSpec, Module]];
-    modelSpec = iResolveDefaultModelSpec[modelSpec];
     autoCellize = TrueQ[OptionValue[AutoCellize]];
     privLevel = Replace[OptionValue[PrivacyLevel], Automatic -> 0.0];
     $iClaudeRequestPrivacyLevel = privLevel;   (* web guard 文脈申告用 (次の申告で消費) *)
@@ -20595,6 +21296,8 @@ iClaudeQueryAsyncCore[prompt : (_String | _List), callback_, nb_NotebookObject,
     $iAllowWebSearch = False;
     (* \:30bb\:30c3\:30b7\:30e7\:30f3\:306e\:30a2\:30bf\:30c3\:30c1\:30e1\:30f3\:30c8\:3092\:30ed\:30fc\:30c9: iInjectAttachments \:304c\:4f7f\:7528\:3059\:308b *)
     $iCurrentSessionAttachments = iGetResolvedAttachments[nb, iSessionTag[]];
+    (* 2026-12-20: 学習利用の可否。まだ控えの無いノートブックだけ読む (tick の中では読まない) *)
+    If[! KeyExistsQ[$iTrainingByNotebook, nb], iTrainingSyncFromNotebook[nb]];
 
     (* === \:30e1\:30c7\:30a3\:30a2\:30d5\:30a1\:30a4\:30eb\:691c\:51fa ===
        PDF/\:753b\:50cf\:7b49\:304c\:30a2\:30bf\:30c3\:30c1\:3055\:308c\:3066\:3044\:308b\:5834\:5408:
@@ -20605,12 +21308,53 @@ iClaudeQueryAsyncCore[prompt : (_String | _List), callback_, nb_NotebookObject,
     hasMedia = Length[mediaFiles] > 0 && useFallback;
 
     (* === \:30e2\:30c7\:30eb\:30eb\:30fc\:30c6\:30a3\:30f3\:30b0 === *)
-    If[modelSpec === Automatic,
+    (* 2026-12-20 修正: 以前は関数の先頭で iResolveDefaultModelSpec をかけていたため、パレットが
+       $ClaudeModel を {provider, model} で設定している限り modelSpec は Automatic にならず、
+       下の PrivacyLevel の振り分けが働いていなかった (PL 1.0 のセルもパレットのモデルへ送っていた)。
+       ClaudeQuerySync (2026-08-06) と同じ順にする: PL で振り分け → 既定モデルへ解決 → 送信前の確認。
+       数値でない PL は高い側に倒す。Return は入れ子の Module で止まらないよう行き先を明示する。 *)
+    If[modelSpec === Automatic && ! TrueQ[privLevel <= 0.5],
       Which[
+        ListQ[$ClaudePrivateModel] && Length[$ClaudePrivateModel] >= 2,
+          modelSpec = $ClaudePrivateModel,
+        useFallback,
+          availModels = iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[privLevel]];
+          If[Length[availModels] > 0,
+            modelSpec = First[availModels],
+            callback[iL["Error: PrivacyLevel " <> ToString[privLevel] <>
+              " \:306b\:5bfe\:5fdc\:3059\:308b\:30e2\:30c7\:30eb\:304c\:3042\:308a\:307e\:305b\:3093\:3002",
+              "Error: No model available for PrivacyLevel " <> ToString[privLevel] <> "."]];
+            Return[Null, Module]],
+        True,
+          callback[iL["Error: \:79d8\:5bc6\:30bb\:30eb\:306e\:51e6\:7406\:306b\:306f $ClaudePrivateModel \:307e\:305f\:306f Fallback \:304c\:5fc5\:8981\:3067\:3059\:3002",
+            "Error: $ClaudePrivateModel or Fallback required for confidential cells."]];
+          Return[Null, Module]
+      ]];
+    (* 振り分けの後に既定モデルへ解決 (Automatic のままなら $ClaudeModel) *)
+    modelSpec = iResolveDefaultModelSpec[modelSpec];
+    (* rule 107: LAN 上のローカル LLM は、接続先の距離で決まる上限と PL を比べる *)
+    With[{acc = ClaudeLocalLLMAccessCheck[modelSpec, privLevel]},
+      If[FailureQ[acc],
+        callback["Error: " <> acc["Text"]];
+        Return[Null, Module]]];
+    (* fail-closed: 経路によらず、PL > 0.5 を扱えないモデルへは送らない
+       (明示の Model や TaskClass がクラウドを選んだ場合もここで止まる) *)
+    If[! TrueQ[privLevel <= 0.5] &&
+       ! TrueQ[Quiet @ Check[
+           NBAccess`NBModelCanHandleAccessLevel[
+             iSpecWithResolvedURL[modelSpec], privLevel], False]],
+      With[{provName = ToString[Quiet @ Check[NBAccess`NBModelProviderName[modelSpec], "unknown"]]},
+        callback[iL[
+          "Error: PrivacyLevel " <> ToString[privLevel] <> " のデータを " <> provName <>
+            " へ送信できません。$ClaudePrivateModel を設定するか、ローカルモデルを Model で指定してください。",
+          "Error: cannot send PrivacyLevel " <> ToString[privLevel] <> " data to " <> provName <>
+            ". Configure $ClaudePrivateModel or pass a local model via Model."]]];
+      Return[Null, Module]];
+
+    If[modelSpec === Automatic && hasMedia,
         (* \:30e1\:30c7\:30a3\:30a2\:30d5\:30a1\:30a4\:30eb\:3042\:308a + \:8ab2\:91d1API\:8a31\:53ef: Anthropic API \:5fc5\:9808\:ff08\:30de\:30eb\:30c1\:30e2\:30fc\:30c0\:30eb PDF \:5bfe\:5fdc\:ff09 *)
-        hasMedia,
           Module[{allModels, anthropicModels, apiKey},
-            allModels = NBAccess`NBGetAvailableFallbackModels[accessLevel];
+            allModels = iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[accessLevel]];
             anthropicModels = Select[allModels,
               ToLowerCase[#[[1]]] === "anthropic" &];
             If[Length[anthropicModels] > 0,
@@ -20624,30 +21368,14 @@ iClaudeQueryAsyncCore[prompt : (_String | _List), callback_, nb_NotebookObject,
                   "NBSetAPIKey[\"anthropic\", \"sk-...\"] \:3067\:8a2d\:5b9a\:3057\:3066\:304f\:3060\:3055\:3044\:3002",
                   "Error: Multimodal PDF/image requires an Anthropic API key.\n" <>
                   "Set it with NBSetAPIKey[\"anthropic\", \"sk-...\"]."]];
-                Return[]]]],
-        privLevel <= 0.5, Null,
-        ListQ[$ClaudePrivateModel] && Length[$ClaudePrivateModel] >= 2,
-          modelSpec = $ClaudePrivateModel,
-        useFallback,
-          availModels = NBAccess`NBGetAvailableFallbackModels[privLevel];
-          If[Length[availModels] > 0,
-            modelSpec = First[availModels],
-            callback[iL["Error: PrivacyLevel " <> ToString[privLevel] <>
-              " \:306b\:5bfe\:5fdc\:3059\:308b\:30e2\:30c7\:30eb\:304c\:3042\:308a\:307e\:305b\:3093\:3002",
-              "Error: No model available for PrivacyLevel " <> ToString[privLevel] <> "."]];
-            Return[]],
-        True,
-          callback[iL["Error: \:79d8\:5bc6\:30bb\:30eb\:306e\:51e6\:7406\:306b\:306f $ClaudePrivateModel \:307e\:305f\:306f Fallback \:304c\:5fc5\:8981\:3067\:3059\:3002",
-            "Error: $ClaudePrivateModel or Fallback required for confidential cells."]];
-          Return[]
-      ]];
+                Return[]]]]];
 
     (* === Job \:30b7\:30b9\:30c6\:30e0: iClaudeQueryImpl \:3068\:5b8c\:5168\:306b\:540c\:3058 === *)
     jobId = iBeginJobAtCapturedCell[nb];
 
     useClaudeCode = NBAccess`NBProviderCanAccess["claudecode", accessLevel];
     availModels = If[useFallback && !hasMedia,
-      NBAccess`NBGetAvailableFallbackModels[accessLevel], {}];
+      iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[accessLevel]], {}];
 
     (* === \:30b3\:30fc\:30eb\:30d0\:30c3\:30af: Job \:30e9\:30a4\:30d5\:30b5\:30a4\:30af\:30eb\:7ba1\:7406\:4ed8\:304d ===
        Z\:6848 (2026-05-16): jobId = "" (= iBeginJobAtCapturedCell \:304c hidden notebook
@@ -20918,7 +21646,7 @@ iClaudeQueryImpl[nb_NotebookObject, tag_String, prompt_, useFallback_, useWebFet
 
     (* \:30a2\:30af\:30bb\:30b9\:30ec\:30d9\:30eb\:306b\:57fa\:3065\:3044\:3066\:30d5\:30a9\:30fc\:30eb\:30d0\:30c3\:30af\:53ef\:80fd\:30e2\:30c7\:30eb\:3092\:53d6\:5f97 *)
     availModels = If[TrueQ[useFallback],
-      NBAccess`NBGetAvailableFallbackModels[accessLevel],
+      iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[accessLevel]],
       {}];
     (* Claude Code \:81ea\:4f53\:304c\:30a2\:30af\:30bb\:30b9\:30ec\:30d9\:30eb\:306b\:5bfe\:5fdc\:53ef\:80fd\:304b\:5224\:5b9a *)
     useClaudeCode = NBAccess`NBProviderCanAccess["claudecode", accessLevel];
@@ -21348,6 +22076,9 @@ $iAutoEvalProhibitedPatterns = {
   (* 5. AccessLevel \:306e\:4f7f\:7528 \[LongDash] \:30d7\:30e9\:30a4\:30d0\:30b7\:30ec\:30d9\:30eb\:6607\:683c\:3092\:9632\:6b62 *)
   RegularExpression["(?<![\\p{L}\\p{N}$])AccessLevel(?![\\p{L}\\p{N}$])"]
 };
+(* 2026-12-14: 5 番目 (語 AccessLevel) だけを取り出したもの。「索引の段を選ぶだけの式」の見分け
+   (iALChoiceInfo) が、語の数を数えるのと、5 番目以外の型に当たっていないことを確かめるのに使う *)
+$iAutoEvalAccessLevelPattern = Last[$iAutoEvalProhibitedPatterns];
 
 iIsAutoEvalProhibited[code_String] :=
   AnyTrue[$iAutoEvalProhibitedPatterns, StringContainsQ[code, #] &];
@@ -22327,7 +23058,7 @@ iClaudeEvalImpl[nb_NotebookObject, tag_String, task_String, imageDirs_List:{},
 
     (* \:30a2\:30af\:30bb\:30b9\:30ec\:30d9\:30eb\:306b\:57fa\:3065\:3044\:3066\:30d5\:30a9\:30fc\:30eb\:30d0\:30c3\:30af\:53ef\:80fd\:30e2\:30c7\:30eb\:3092\:53d6\:5f97 *)
     availModels = If[TrueQ[$currentUseFallback],
-      NBAccess`NBGetAvailableFallbackModels[accessLevel],
+      iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[accessLevel]],
       {}];
     useClaudeCode = NBAccess`NBProviderCanAccess["claudecode", accessLevel];
 
@@ -22563,7 +23294,7 @@ iScheduleAt[body_, startSpec_] :=
       Module[{intDelay = Ceiling[delaySec]},
         Print[iL["[Schedule] ClaudeEval \:3092 ", "[Schedule] ClaudeEval "] <> DateString[dateObj, {"Year","/","Month","/","Day"," ","Hour",":","Minute",":","Second"}] <>
               iL[" \:306b\:30b9\:30b1\:30b8\:30e5\:30fc\:30eb\:3057\:307e\:3057\:305f (", " scheduled ("] <> ToString[intDelay] <> iL[" \:79d2\:5f8c)", " sec later)"]];
-        SessionSubmit[ScheduledTask[body, {intDelay}]];
+        SessionSubmit[ScheduledTask[iClaudeWhenFEFree[body, "schedule-at"], {intDelay}]];
       ]
     ]
   ];
@@ -22581,9 +23312,103 @@ iScheduleAt[body_, startSpec_] :=
    v2026-05-16: ClaudeEval / ClaudeQuery \:5171\:7528\:306b\:8ee2\:7528\:3059\:308b\:306b\:3042\:305f\:308a\:3001
    \:672a\:6765\:6642\:523b\:3067\:8d77\:52d5\:3055\:308c\:308b\:5834\:5408\:306f iScheduleAt \:4e92\:63db\:306e
    \:300c[Schedule] \:30b9\:30b1\:30b8\:30e5\:30fc\:30eb\:3057\:307e\:3057\:305f\:300d\:30ed\:30b0\:3092\:51fa\:529b\:3059\:308b\:3088\:3046\:306b\:6539\:9020\:3002 *)
+(* 2026-12-13 (文書 16 の 11.40 節): 予約した処理が始まらないことに気づく。
+   SessionSubmit のタスクは 1 本ずつ走るので、どれかのタスクが止まると (FE の応答を待ったままなど)、後から予約したタスクは
+   どれも始まらない。そのあいだも通常の評価と CreateScheduledTask の tick は動くので、所有者には「何も起動しない」としか見えない
+   (2026-12-13 所有者の FE: 秘匿 2 を試したあと ClaudeEval を 5 回評価し、freeze log は 5 回とも eval-dispatch-end の後に
+   bridge-entry が無かった)。気づけるのは次の評価の入口 (主リンク) なので、ここで見る。
+   - 予約ごとに予定の時刻とタスクを控え ($iClaudeAsyncPending)、タスクが始まったら消す。タスクが外された (Tasks[] に無い) 控えは捨てる。
+   - 予定の時刻を $iClaudeAsyncStallSeconds 秒過ぎても始まっていない予約があれば、新しく予約せずに案内を出し、freeze log に
+     "async-stall" (数・秒・タスクの中の評価か・タスクの数・評価のスタックの名前) を書く。引数・中身は書かない。
+   - 詰まりが解けたあと、予定より $iClaudeAsyncStaleSeconds 秒以上遅れて始まった予約は走らせない (溜まった分が一度に始まらないように)。
+   - freeze log には、予約した ("async-submit" 番号の頭 8 桁・遅らせる秒・戻り値の型)・始まった ("async-begin")・終わった
+     ("async-end" 戻り値の見出し。呼び出しが定義に合わずに残ればその関数の名前) も 1 行ずつ書く。予約そのものが失敗したら案内を出す。
+     ClaudeEval は予約の直前の分かれ道 ("eval-schedule" runtime・繰り返し・関所の答え) も書く。止まった所が次の 1 回で分かるように。 *)
+If[! AssociationQ[$iClaudeAsyncPending], $iClaudeAsyncPending = <||>];
+If[! NumericQ[$iClaudeAsyncStallSeconds], $iClaudeAsyncStallSeconds = 20];
+If[! NumericQ[$iClaudeAsyncStaleSeconds], $iClaudeAsyncStaleSeconds = 60];
+
+iClaudeAsyncBegin[id_String] := Module[{e = Lookup[$iClaudeAsyncPending, id, None], late},
+  $iClaudeAsyncPending = KeyDrop[$iClaudeAsyncPending, id];
+  iClaudeFreezeLog["async-begin", StringTake[id, UpTo[8]]];
+  late = If[AssociationQ[e] && NumericQ[e["Due"]], AbsoluteTime[] - e["Due"], 0];
+  If[late > $iClaudeAsyncStaleSeconds,
+    iClaudeFreezeLog["async-stale-skip", ToString[Round[late]] <> "s late"]; False,
+    True]];
+(* タスクの本体: 始まりを控え、終わりに戻り値の見出しを 1 行書く。呼び出しが定義に合わずに残ったら、その関数の名前が出る
+   (Runtime Bridge は Null を返す) *)
+SetAttributes[iClaudeAsyncRun, HoldRest];
+iClaudeAsyncRun[id_String, body_] := Module[{r},
+  (* 2026-12-16: FE への書き込みの途中に割り込んでいたら、始めずに少し後のタスクへ回す。控えはタスクだけ差し替え、予定の時刻
+     (Due) は変えない: 長く始められなければ、今までどおり次の評価の入口が案内を出し、60 秒以上遅れたものは走らせない *)
+  If[iClaudeFETalkingQ[], iClaudeAsyncDefer[id, body]; Return[Null, Module]];
+  If[! TrueQ[iClaudeAsyncBegin[id]], Return[Null, Module]];
+  r = body;
+  iClaudeFreezeLog["async-end", StringTake[id, UpTo[8]] <> " result=" <> ToString[Head[r]]];
+  r];
+SetAttributes[iClaudeAsyncDefer, HoldRest];
+iClaudeAsyncDefer[id_String, body_] := Module[{e = Lookup[$iClaudeAsyncPending, id, None], task},
+  task = Quiet @ Check[SessionSubmit[ScheduledTask[iClaudeAsyncRun[id, body], {0.5, 1}]], $Failed];
+  If[AssociationQ[e],
+    If[! TrueQ[e["Deferred"]], iClaudeFreezeLog["async-deferred-fewrite", StringTake[id, UpTo[8]]]];
+    $iClaudeAsyncPending[id] = Join[e, <|"Task" -> task, "Deferred" -> True|>]];
+  If[! MatchQ[task, _TaskObject], iClaudeFreezeLog["async-deferred-fewrite-failed", StringTake[id, UpTo[8]]]];];
+iClaudeAsyncSubmitFailedNotice[] := Print[Style[iL[
+    "\[WarningSign] ClaudeEval の処理を予約できませんでした (SessionSubmit が失敗しました)。カーネルを終了してから、評価し直してください。",
+    "\[WarningSign] ClaudeEval could not schedule its work (SessionSubmit failed). Quit the kernel and evaluate again."],
+  RGBColor[0.7, 0.2, 0.], FontSize -> 11]];
+
+iClaudeAsyncStalled[] := Module[{now = AbsoluteTime[], live, late},
+  live = Quiet @ Check[Tasks[], $Failed];
+  If[ListQ[live],
+    $iClaudeAsyncPending = Select[$iClaudeAsyncPending, AssociationQ[#] && MemberQ[live, #["Task"]] &]];
+  late = Select[$iClaudeAsyncPending, AssociationQ[#] && NumericQ[#["Due"]] && now - #["Due"] > $iClaudeAsyncStallSeconds &];
+  If[Length[late] === 0, None,
+    <|"Count" -> Length[late], "Seconds" -> Round[now - Min[Lookup[Values[late], "Due"]]]|>]];
+
+(* 評価のスタックの名前だけ (引数の値は読まない)。止まっているタスクの中でこの評価が入れ子に走っているなら、そのタスクの関数が並ぶ。
+   Stack[] は Module・CompoundExpression などの見出ししか返さない (関数は本体に置き換わる) ので、Stack[_] の式 (外 → 内) から、
+   式の見出しと、2〜3 段目にある自前の文脈の関数・FE やプロセスを待つ組み込み関数の名前を拾う *)
+$iClaudeAsyncWaitHeads = {"Notebooks", "DialogInput", "ChoiceDialog", "NotebookRead", "NotebookWrite", "NotebookGet", "NotebookFind",
+  "NotebookDelete", "NotebookPut", "NotebookOpen", "NotebookClose", "NotebookSave", "Cells", "CurrentValue", "SetOptions", "Options",
+  "SelectionMove", "FrontEndExecute", "FrontEndTokenExecute", "UsingFrontEnd", "Pause", "RunProcess", "StartProcess", "URLRead",
+  "URLExecute", "URLFetch", "LinkRead", "LinkWrite", "TaskWait", "WaitAll", "Import", "Export", "Get"};
+SetAttributes[{iClaudeAsyncSymName, iClaudeAsyncWatchSymQ}, HoldFirst];
+iClaudeAsyncSymName[s_Symbol] := Context[Unevaluated[s]] <> SymbolName[Unevaluated[s]];
+iClaudeAsyncWatchSymQ[s_Symbol] := With[{c = Context[Unevaluated[s]]},
+  StringStartsQ[c, {"ClaudeCode", "SourceVault", "NBAccess", "ClaudeRuntime", "ClaudeOrchestrator", "MathLink`", "FrontEnd`"}] ||
+    (c === "System`" && MemberQ[$iClaudeAsyncWaitHeads, SymbolName[Unevaluated[s]]])];
+iClaudeAsyncFrameNames[HoldCompleteForm[x_]] := Join[
+  Cases[HoldComplete[x], h_Symbol[___] :> iClaudeAsyncSymName[h], {1}],
+  Cases[HoldComplete[x], h_Symbol[___] /; iClaudeAsyncWatchSymQ[h] :> iClaudeAsyncSymName[h], {2, 3}]];
+iClaudeAsyncFrameNames[_] := {};
+iClaudeAsyncStackNames[] := Quiet @ Check[
+  DeleteDuplicates @ Flatten @ Map[iClaudeAsyncFrameNames, Stack[_]], {}];
+
+iClaudeAsyncStallReport[st_Association] := Module[{names, inTask, nTasks},
+  names = iClaudeAsyncStackNames[];
+  inTask = Quiet @ Check[MatchQ[$CurrentTask, _TaskObject], False];
+  nTasks = Quiet @ Check[Length[Tasks[]], -1];
+  iClaudeFreezeLog["async-stall",
+    "pending=" <> ToString[st["Count"]] <> " oldest=" <> ToString[st["Seconds"]] <> "s inTask=" <> ToString[TrueQ[inTask]] <>
+    " tasks=" <> ToString[nTasks] <> " stack=" <> StringTake[StringRiffle[names, ","], UpTo[1500]]];
+  Print[Style[iL[
+    "\[WarningSign] ClaudeEval を始められません。" <> ToString[st["Seconds"]] <> " 秒前に予約した処理が、まだ始まっていません " <>
+      "(このカーネルの非同期の処理が止まっています。ほかの処理が長く続いているだけなら、少し待てば動きます)。\n" <>
+      "しばらく待っても同じなら、カーネルを終了してから (メニューの 評価 \[RightArrow] カーネルを終了)、評価し直してください。" <>
+      "解錠していた機密セルは錠に戻ります。\n調べるための記録 (async-stall) を freeze log に書きました。",
+    "\[WarningSign] ClaudeEval cannot start: a task scheduled " <> ToString[st["Seconds"]] <> " s ago has not started " <>
+      "(asynchronous tasks in this kernel are stalled). If it persists, quit the kernel and evaluate again. " <>
+      "An async-stall record was written to the freeze log."],
+    RGBColor[0.7, 0.2, 0.], FontSize -> 11]]];
+
 SetAttributes[iScheduleAtAsync, HoldFirst];
 iScheduleAtAsync[body_, startSpec_] :=
-  Module[{dateObj, delaySec, intDelay},
+  Module[{dateObj, delaySec, intDelay, stall},
+    (* 2026-12-13: 前の予約が始まっていなければ、新しく予約しない (上の注) *)
+    stall = iClaudeAsyncStalled[];
+    If[AssociationQ[stall],
+      iClaudeAsyncStallReport[stall],
     dateObj  = Replace[startSpec, Now :> DateObject[]];
     delaySec = Quiet @ Check[
       QuantityMagnitude[DateDifference[DateObject[], dateObj, "Seconds"]],
@@ -22596,9 +23421,18 @@ iScheduleAtAsync[body_, startSpec_] :=
         DateString[dateObj, {"Year","/","Month","/","Day"," ","Hour",":","Minute",":","Second"}] <>
         iL[" \:306b\:30b9\:30b1\:30b8\:30e5\:30fc\:30eb\:3057\:307e\:3057\:305f (", " scheduled ("] <>
         ToString[intDelay] <> iL[" \:79d2\:5f8c)", " sec later)"]]];
-    Quiet @ Check[
-      SessionSubmit[ScheduledTask[body, {Max[intDelay, 0.01], 1}]],
-      $Failed];
+    With[{id = CreateUUID[], delay = Max[intDelay, 0.01]},
+      Module[{task},
+        $iClaudeAsyncPending[id] = <|"Due" -> AbsoluteTime[] + delay, "Task" -> None|>;
+        task = Quiet @ Check[
+          SessionSubmit[ScheduledTask[iClaudeAsyncRun[id, body], {delay, 1}]],
+          $Failed];
+        iClaudeFreezeLog["async-submit", StringTake[id, UpTo[8]] <> " delay=" <> ToString[delay] <> " task=" <> ToString[Head[task]]];
+        If[KeyExistsQ[$iClaudeAsyncPending, id],
+          If[MatchQ[task, _TaskObject],
+            $iClaudeAsyncPending[id, "Task"] = task,
+            $iClaudeAsyncPending = KeyDrop[$iClaudeAsyncPending, id];
+            iClaudeAsyncSubmitFailedNotice[]]]]]];
     Null  (* \:8a55\:4fa1\:30bb\:30eb\:306f\:5373\:6642\:306b Null \:8fd4\:5374 *)
   ];
 
@@ -22642,20 +23476,20 @@ iScheduleRepeating[body_, startSpec_, repeatSpec_] :=
         If[maxCount =!= Infinity,
           counter++;
           If[counter > maxCount,
-            Print[iL["[Schedule] \:6307\:5b9a\:56de\:6570 (", "[Schedule] Repeat count ("] <> ToString[maxCount] <> iL[" \:56de) \:306b\:9054\:3057\:307e\:3057\:305f\:3002", " ) reached."]];
-            TaskRemove[$CurrentTask],
-            body],
-          body],
+            TaskRemove[$CurrentTask];
+            iClaudeWhenFEFree[Print[iL["[Schedule] \:6307\:5b9a\:56de\:6570 (", "[Schedule] Repeat count ("] <> ToString[maxCount] <> iL[" \:56de) \:306b\:9054\:3057\:307e\:3057\:305f\:3002", " ) reached."]], "schedule-repeat-end"],
+            iClaudeWhenFEFree[body, "schedule-repeat"]],
+          iClaudeWhenFEFree[body, "schedule-repeat"]],
         {Ceiling[delaySec], intervalSec}]],
       (* \:5373\:6642\:958b\:59cb\:3067\:7e70\:308a\:8fd4\:3057 *)
       SessionSubmit[ScheduledTask[
         If[maxCount =!= Infinity,
           counter++;
           If[counter > maxCount,
-            Print[iL["[Schedule] \:6307\:5b9a\:56de\:6570 (", "[Schedule] Repeat count ("] <> ToString[maxCount] <> iL[" \:56de) \:306b\:9054\:3057\:307e\:3057\:305f\:3002", " ) reached."]];
-            TaskRemove[$CurrentTask],
-            body],
-          body],
+            TaskRemove[$CurrentTask];
+            iClaudeWhenFEFree[Print[iL["[Schedule] \:6307\:5b9a\:56de\:6570 (", "[Schedule] Repeat count ("] <> ToString[maxCount] <> iL[" \:56de) \:306b\:9054\:3057\:307e\:3057\:305f\:3002", " ) reached."]], "schedule-repeat-end"],
+            iClaudeWhenFEFree[body, "schedule-repeat"]],
+          iClaudeWhenFEFree[body, "schedule-repeat"]],
         intervalSec]]
     ]
   ];
@@ -23534,9 +24368,11 @@ iClaudeEvalTryDispatch[task_, optsList_List] :=
     (* 2026-08-06: PL 1.0 (\:6a5f\:5bc6\:30bb\:30eb / Private \:30ce\:30fc\:30c8\:30d6\:30c3\:30af) \:306e\:30d7\:30ed\:30f3\:30d7\:30c8\:306f
        Orchestrator \:306e CLI \:30ef\:30fc\:30ab\:30fc (= \:30af\:30e9\:30a6\:30c9) \:3078\:6e21\:3055\:306a\:3044\:3002\:76f4\:4e0b\:306e
        \:30ce\:30fc\:30c8\:30d6\:30c3\:30af\:30b3\:30f3\:30c6\:30ad\:30b9\:30c8\:6355\:6349\:3082\:30ef\:30fc\:30ab\:30fc\:30d7\:30ed\:30f3\:30d7\:30c8\:7528\:306a\:306e\:3067\:3053\:3053\:3067\:6253\:3061\:5207\:308b\:3002
-       \:4e0a\:306e\:6c7a\:5b9a\:8ad6\:30eb\:30fc\:30c8 (PromptRouter / natural dispatch) \:306f\:30ed\:30fc\:30ab\:30eb\:5b9f\:884c\:306a\:306e\:3067\:901a\:3059\:3002 *)
+       \:4e0a\:306e\:6c7a\:5b9a\:8ad6\:30eb\:30fc\:30c8 (PromptRouter / natural dispatch) \:306f\:30ed\:30fc\:30ab\:30eb\:5b9f\:884c\:306a\:306e\:3067\:901a\:3059\:3002
+       2026-12-20 (\:6587\:66f8 16 \:306e 11.45 \:7bc0): \:5883\:306f 1.0 \:3067\:306a\:304f\:3001\:756a\:4eba\:3068\:540c\:3058\:9001\:308a\:5148\:306e\:4e0a\:9650 *)
     If[NumericQ[$iClaudeEvalCurrentRequiredLevel] &&
-       $iClaudeEvalCurrentRequiredLevel >= 1.0,
+       $iClaudeEvalCurrentRequiredLevel > iClaudeCloudMaxLevel[iResolveDefaultModelSpec[
+         Replace[Lookup[Association[Cases[Flatten[optsList], _Rule | _RuleDelayed]], Model, Automatic], Except[_List] -> Automatic]]],
       Return[$iClaudeEvalNotDispatched]];
     (* deferred notebook-context capture (see the note at the top of this
        function). Only the Orchestrator / CLI-worker hook below consumes
@@ -23632,6 +24468,8 @@ iClaudeEvalRateLimitGuard[modelSpec_:Automatic] :=
      String  - \:30a8\:30e9\:30fc\:30e1\:30c3\:30bb\:30fc\:30b8 (\:30b3\:30fc\:30eb\:5074\:3067 Return \:3057\:3066\:7d42\:4e86\:3055\:305b\:308b) *)
 iClaudePaidModelGuard[modelSpec_] :=
   Module[{spec, providerLower, modelName, targetNb, nbAllowed},
+    (* 2026-12-20: ここは ClaudeEval の最初の FE 往復。学習利用の可否もここで控える *)
+    iTrainingSyncFromNotebook[Quiet[EvaluationNotebook[]]];
     (* \:660e\:793a\:6307\:5b9a\:304c\:3042\:308c\:3070\:305d\:308c\:3092\:512a\:5148\:3001\:306a\:3051\:308c\:3070 $ClaudeModel \:3092\:898b\:308b\:3002
        Codex provider \:306f\:7b2c2\:8981\:7d20\:304c Automatic \:3067\:3082\:30ea\:30b9\:30c8\:3068\:3057\:3066
        \:53d7\:3051\:53d6\:308b (iResolveDefaultModelSpec \:3068\:540c\:69d8\:306e\:7de9\:548c)\:3002 *)
@@ -23761,6 +24599,9 @@ ClaudeEval[task_String, opts:OptionsPattern[]] := Module[{dispatchResult, single
        \:30ac\:30fc\:30c9\:7d50\:679c\:3092 effMdl \:306b\:53cd\:6620\:3057\:3066\:4ee5\:964d\:3067\:4f7f\:3046\:3002 *)
     Module[{guard, effMdl = mdl},
       guard = iClaudeEvalPrivacyGuard[nb, mdl, rawMdl];
+      (* 2026-12-13: eval-dispatch-end の後で黙って止まった件 (所有者の FE、5 回)。予約の直前の分かれ道を 1 行残す *)
+      iClaudeFreezeLog["eval-schedule", "runtime=" <> ToString[TrueQ[$UseClaudeRuntime]] <> " repeat=" <> ToString[ri =!= None] <>
+        " guard=" <> ToString[Lookup[guard, "Action", "Allow"]]];
       Switch[Lookup[guard, "Action", "Allow"],
         "Deny",
           nbPrint[nb, iClaudeEvalPrivacyDenyMessage[guard]];
@@ -23803,7 +24644,8 @@ ClaudeEval[items_List, opts:OptionsPattern[]] := Module[{dispatchResult, paidGua
     iClaudeFreezeLog["eval-entry-list", ToString[Length[items]] <> " items"];
     (* 2026-08-06: \:6587\:5b57\:5217\:7248\:3068\:540c\:3058\:304f\:8a55\:4fa1\:4e2d\:30bb\:30eb\:3092\:5148\:306b\:6355\:6349\:3057\:3001PL 1.0 \:306e\:30d7\:30ed\:30f3\:30d7\:30c8\:304c
        Orchestrator \:306e CLI \:30ef\:30fc\:30ab\:30fc\:3078 dispatch \:3055\:308c\:306a\:3044\:3088\:3046\:306b\:3059\:308b\:3002
-       \:30e2\:30c7\:30eb\:5074\:306e\:53d6\:308a\:6271\:3044\:306f\:5f8c\:6bb5 iClaudeEvalImpl \:306e privacy guard \:304c\:884c\:3046\:3002 *)
+       2026-12-20 (\:6587\:66f8 16 \:306e 11.45 \:7bc0): \:30e2\:30c7\:30eb\:306e\:53d6\:308a\:6271\:3044\:306f\:3001\:4e0b\:306e mdl \:3067\:756a\:4eba\:3092\:901a\:3059\:3002\:524d\:306f\:5f8c\:6bb5\:306e iClaudeEvalImpl \:306b\:4efb\:305b\:3066\:3044\:305f\:304c\:3001
+       \:30e9\:30f3\:30bf\:30a4\:30e0\:306e\:7d4c\:8def ($UseClaudeRuntime) \:306f\:305d\:3053\:3092\:901a\:3089\:305a\:3001PL 1.0 \:306e\:30bb\:30eb\:306e\:4f9d\:983c\:3082\:30af\:30e9\:30a6\:30c9\:3078\:6e21\:3063\:3066\:3044\:305f (\:30bb\:30c3\:30b7\:30e7\:30f3\:6307\:5b9a\:306e 2 \:3064\:3082\:540c\:3058)\:3002 *)
     iCaptureEvalCell[];
     $iClaudeEvalCurrentRequiredLevel =
       Max @@ iClaudeEvalRequiredLevelNow[EvaluationNotebook[]];
@@ -23829,9 +24671,11 @@ ClaudeEval[items_List, opts:OptionsPattern[]] := Module[{dispatchResult, paidGua
     $iAllowReadTool = False;
     $iAllowWebSearch = TrueQ[OptionValue[WebSearch]];
   With[{nb = EvaluationNotebook[], st = OptionValue[StartTime], ae = OptionValue[AutoEvaluate],
-        wf = OptionValue[WebFetch], ri = OptionValue[RepeatInterval], mdl = iResolveDefaultModelSpec[OptionValue[Model]],
+        wf = OptionValue[WebFetch], ri = OptionValue[RepeatInterval],
+        mdl = iClaudeQueryPrivacyResolve[EvaluationNotebook[], iResolveDefaultModelSpec[OptionValue[Model]], OptionValue[Model]],
         ps = OptionValue[PrivacySpec], ap = TrueQ[OptionValue[AutoPrivate]],
         fb = $currentUseFallback, tmo = OptionValue[Timeout]},
+  If[mdl === $Failed, Return[$Failed, Module]];
   Module[{norm},
     norm = iNormalizePrompt[items];
     iClaudeFreezeLog["eval-list-norm-end",
@@ -23879,9 +24723,12 @@ ClaudeEval[session_Association, task_String, opts:OptionsPattern[]] := Module[{p
     $iAllowWebSearch = TrueQ[OptionValue[ClaudeEval, {opts}, WebSearch]];
   With[{st = OptionValue[ClaudeEval, {opts}, StartTime], ae = OptionValue[ClaudeEval, {opts}, AutoEvaluate],
         actualTask = iResolveWebFetchWithFallback[task, OptionValue[ClaudeEval, {opts}, WebFetch], $currentUseFallback],
-        ri = OptionValue[ClaudeEval, {opts}, RepeatInterval], mdl = iResolveDefaultModelSpec[OptionValue[ClaudeEval, {opts}, Model]],
+        ri = OptionValue[ClaudeEval, {opts}, RepeatInterval],
+        mdl = iClaudeQueryPrivacyResolve[session["Notebook"], iResolveDefaultModelSpec[OptionValue[ClaudeEval, {opts}, Model]],
+          OptionValue[ClaudeEval, {opts}, Model]],
         ps = OptionValue[ClaudeEval, {opts}, PrivacySpec], ap = TrueQ[OptionValue[ClaudeEval, {opts}, AutoPrivate]],
         tmo = OptionValue[ClaudeEval, {opts}, Timeout]},
+    If[mdl === $Failed, Return[$Failed, Module]];
     (* \[HorizontalLine]\[HorizontalLine] $UseClaudeRuntime \:5206\:5c90: runtime \:7d4c\:7531 expression-proposal loop \[HorizontalLine]\[HorizontalLine] *)
     If[TrueQ[$UseClaudeRuntime] && ri === None,
       iScheduleAtAsync[
@@ -23921,11 +24768,13 @@ ClaudeEval[session_Association, items_List, opts:OptionsPattern[]] := Module[{pa
           ae = OptionValue[ClaudeEval, {opts}, AutoEvaluate],
           wf = OptionValue[ClaudeEval, {opts}, WebFetch],
           ri = OptionValue[ClaudeEval, {opts}, RepeatInterval],
-          mdl = iResolveDefaultModelSpec[OptionValue[ClaudeEval, {opts}, Model]],
+          mdl = iClaudeQueryPrivacyResolve[session["Notebook"], iResolveDefaultModelSpec[OptionValue[ClaudeEval, {opts}, Model]],
+            OptionValue[ClaudeEval, {opts}, Model]],
           ps = OptionValue[ClaudeEval, {opts}, PrivacySpec],
           ap = TrueQ[OptionValue[ClaudeEval, {opts}, AutoPrivate]],
           fb = $currentUseFallback,
           tmo = OptionValue[ClaudeEval, {opts}, Timeout]},
+    If[mdl === $Failed, Return[$Failed, Module]];
     (* \[HorizontalLine]\[HorizontalLine] $UseClaudeRuntime \:5206\:5c90: runtime \:7d4c\:7531 expression-proposal loop \[HorizontalLine]\[HorizontalLine] *)
     If[TrueQ[$UseClaudeRuntime] && ri === None,
       iScheduleAtAsync[
@@ -24099,7 +24948,7 @@ iContinueEvalImpl[nb_NotebookObject, tag_String, instruction_String,
 
     (* \:30a2\:30af\:30bb\:30b9\:30ec\:30d9\:30eb\:306b\:57fa\:3065\:3044\:3066\:30d5\:30a9\:30fc\:30eb\:30d0\:30c3\:30af\:53ef\:80fd\:30e2\:30c7\:30eb\:3092\:53d6\:5f97 *)
     availModels = If[TrueQ[$currentUseFallback],
-      NBAccess`NBGetAvailableFallbackModels[accessLevel],
+      iTrainingFilterFallback[NBAccess`NBGetAvailableFallbackModels[accessLevel]],
       {}];
     useClaudeCode = NBAccess`NBProviderCanAccess["claudecode", accessLevel];
 
@@ -24215,20 +25064,44 @@ iContinueEvalImpl[nb_NotebookObject, tag_String, instruction_String,
 (* \:30bb\:30c3\:30b7\:30e7\:30f3\:6307\:5b9a\:7248 *)
 Options[ContinueEval] = {Fallback -> False, AutoEvaluate -> True, StartTime -> Now, WebFetch -> Automatic, WebSearch -> True, Model -> Automatic, PrivacySpec -> Automatic, AutoPrivate -> False, Timeout -> Automatic};
 
+(* 2026-12-20 (\:6587\:66f8 16 \:306e 11.45 \:7bc0): \:7d9a\:304d\:306e\:4f9d\:983c\:3082\:3001\:66f8\:3044\:305f\:30bb\:30eb\:306e PL \:3067\:9001\:308a\:5148\:3092\:6c7a\:3081\:308b\:3002\:524d\:306f PL \:3092\:898b\:305a\:3001\:30ed\:30fc\:30ab\:30eb\:3092\:5f37\:5236\:3059\:308b\:30bb\:30eb\:306b\:66f8\:3044\:305f
+   ContinueEval \:306e\:6587\:304c\:30af\:30e9\:30a6\:30c9\:3078\:6e21\:3063\:3066\:3044\:305f\:3002PL \:304c\:9001\:308a\:5148\:306e\:4e0a\:9650\:4ee5\:4e0b\:306a\:3089\:4eca\:307e\:3067\:3069\:304a\:308a (mdl \:3092\:305d\:306e\:307e\:307e\:8fd4\:3057\:3001\:524d\:306e runtime \:3092\:7d9a\:3051\:308b)\:3002
+   \:8d85\:3048\:308b\:3068\:304d\:306f\:30ed\:30fc\:30ab\:30eb\:306e\:30e2\:30c7\:30eb\:306b\:3057\:3001\:524d\:306e runtime \:304c\:305d\:306e PL \:3092\:6271\:3048\:308b\:30e2\:30c7\:30eb\:3067\:59cb\:307e\:3063\:305f\:3082\:306e\:3067\:306a\:3051\:308c\:3070\:3001\:7d9a\:3051\:305a\:306b\:65b0\:3057\:304f\:59cb\:3081\:308b
+   (runtime \:306f\:59cb\:3081\:305f\:3068\:304d\:306e\:30e2\:30c7\:30eb\:3092\:6301\:3061\:7d9a\:3051\:3001\:7d9a\:304d\:306e\:4f9d\:983c\:306e Model \:3067\:306f\:66ff\:308f\:3089\:306a\:3044)\:3002\:65ad\:308b\:3068\:304d\:306f $Failed *)
+iContinueEvalModelSpec[nb_, tag_, rawModelOpt_, mdl_] :=
+  Module[{spec = iResolveDefaultModelSpec[rawModelOpt], guard, level, old},
+    guard = Block[{$iClaudeEvalPromptPrivacyLevel = iEvaluationCellLevel[iCurrentEvaluationCell[]]},
+      iClaudeEvalPrivacyGuard[nb, spec, rawModelOpt]];
+    If[Lookup[guard, "Action", "Allow"] === "Deny",
+      If[Head[nb] === NotebookObject, nbPrint[nb, iClaudeEvalPrivacyDenyMessage[guard]],
+        Message[ClaudeQuery::privacy, iClaudeEvalPrivacyDenyMessage[guard]]];
+      Return[$Failed, Module]];
+    level = Lookup[guard, "RequiredLevel", 0.0];
+    If[level <= iClaudeCloudMaxLevel[spec], Return[mdl, Module]];
+    old = If[AssociationQ[$iRuntimeModelSpecs] && AssociationQ[$iSessionRuntimeIds],
+      Lookup[$iRuntimeModelSpecs, Lookup[$iSessionRuntimeIds, tag, None], None], None];
+    If[AssociationQ[$iSessionRuntimeIds] &&
+        ! (ListQ[old] && TrueQ[Quiet @ Check[NBAccess`NBModelCanHandleAccessLevel[iSpecWithResolvedURL[old], level], False]]),
+      $iSessionRuntimeIds = KeyDrop[$iSessionRuntimeIds, tag]];
+    Lookup[guard, "ModelSpec", spec]];
+
 ContinueEval[session_Association, instruction_String:"\:30a8\:30e9\:30fc\:3092\:4fee\:6b63\:3057\:3066\:304f\:3060\:3055\:3044",
     opts:OptionsPattern[]] := (
     $currentUseFallback = TrueQ[OptionValue[Fallback]];
     $iAllowReadTool = False;
     $iAllowWebSearch = TrueQ[OptionValue[WebSearch]];
-  With[{st = OptionValue[StartTime], ae = OptionValue[AutoEvaluate], mdl = iResolveDefaultModelSpec[OptionValue[Model]],
+  With[{st = OptionValue[StartTime], ae = OptionValue[AutoEvaluate],
+        mdl = iContinueEvalModelSpec[session["Notebook"], session["SessionTag"], OptionValue[Model], iResolveDefaultModelSpec[OptionValue[Model]]],
         ps = OptionValue[PrivacySpec], ap = TrueQ[OptionValue[AutoPrivate]],
         tmo = OptionValue[Timeout]},
     (* \[HorizontalLine]\[HorizontalLine] $UseClaudeRuntime \:5206\:5c90: runtime \:7d4c\:7531 continuation \[HorizontalLine]\[HorizontalLine] *)
-    If[TrueQ[$UseClaudeRuntime],
+    Which[mdl === $Failed, $Failed,
+     TrueQ[$UseClaudeRuntime],
       iScheduleAtAsync[
         iContinueEvalViaRuntimeBridge[session["Notebook"], session["SessionTag"],
           instruction, ae, mdl, ps, ap, tmo],
         st],
+     True,
       iScheduleAt[
         iContinueEvalImpl[session["Notebook"], session["SessionTag"], instruction, ae, mdl, ps, ap, tmo],
         st]
@@ -24243,14 +25116,17 @@ ContinueEval[instruction_String, opts:OptionsPattern[]] := (
         ae = OptionValue[ContinueEval, {opts}, AutoEvaluate],
         actualInstr = iResolveWebFetchWithFallback[instruction,
           OptionValue[ContinueEval, {opts}, WebFetch], $currentUseFallback],
-        mdl = OptionValue[ContinueEval, {opts}, Model],
+        mdl = iContinueEvalModelSpec[EvaluationNotebook[], iSessionTag[], OptionValue[ContinueEval, {opts}, Model],
+          OptionValue[ContinueEval, {opts}, Model]],
         ps = OptionValue[ContinueEval, {opts}, PrivacySpec],
         ap = TrueQ[OptionValue[ContinueEval, {opts}, AutoPrivate]],
         tmo = OptionValue[ContinueEval, {opts}, Timeout]},
-    If[TrueQ[$UseClaudeRuntime],
+    Which[mdl === $Failed, $Failed,
+     TrueQ[$UseClaudeRuntime],
       iScheduleAtAsync[
         iContinueEvalViaRuntimeBridge[nb, iSessionTag[], actualInstr, ae, mdl, ps, ap, tmo],
         st],
+     True,
       iScheduleAt[
         iContinueEvalImpl[nb, iSessionTag[], actualInstr, ae, mdl, ps, ap, tmo],
         st]
@@ -26946,9 +27822,9 @@ iScheduleUpdateAutoRetry[nb_NotebookObject, packageName_String,
     $iRetryTargetNotebook = nb;
     With[{nb2 = nb, pn2 = packageName, rp2 = retryPrompt},
       SessionSubmit[ScheduledTask[
-        (SetSelectedNotebook[nb2];
+        iClaudeWhenFEFree[SetSelectedNotebook[nb2];
          ContinueUpdate[pn2, rp2];
-         $iRetryTargetNotebook = None),
+         $iRetryTargetNotebook = None, "update-retry"],
         {2}]]]
   ];
 
@@ -29486,8 +30362,9 @@ iGenDocNext[sourceCode_String, packageName_String, nb_NotebookObject,
                     "\:672a\:751f\:6210: " <> StringRiffle[q[[i ;; ]][[All, 1]], ", "],
                     Bold, FontColor -> RGBColor[0.6, 0.4, 0]]];
                   taskObj = RunScheduledTask[
-                    (iGenDocNext[sc, pn, nb2, od, q, i, rc + 1, sp];
-                     Quiet[RemoveScheduledTask[taskObj]]),
+                    If[! iClaudeFETalkingQ[],   (* 2026-12-16: 繰り返しのタスクなので、途中なら次の回で *)
+                     iGenDocNext[sc, pn, nb2, od, q, i, rc + 1, sp];
+                     Quiet[RemoveScheduledTask[taskObj]]],
                     delaySec]],
                 (* 再試行析尽 (2026-08-21): ここでチェーンを止めると、持続的に失敗する
                    1 ファイル (例: 巨大化した setup.md) が残り全部の生成を永遠にブロックする。
@@ -32409,7 +33286,8 @@ iDocWorkerRunCore[jobDir_String, job_Association] :=
           CharacterEncoding -> "UTF-8"]];
         Close[strm];
         bat = iMakeBatStreamJson[pf, of];
-        proc = Quiet @ Check[StartProcess[{"cmd", "/c", bat}], $Failed];
+        proc = Quiet @ Check[
+          iTrainingLaunch[bat, StartProcess[{"cmd", "/c", bat}]], $Failed];
         If[proc === $Failed,
           systemic = True;
           doneDocs = Append[doneDocs, doc]; failedDocs = Append[failedDocs, doc];
@@ -35126,7 +36004,7 @@ iDeclareSelectedTier[pl_?NumericQ] :=
       explicit = Select[idxs, TrueQ[Quiet @ NBAccess`NBCellGetTaggingRule[nb, #, {"claudecode", "explicitConfidential"}]] &];
       If[explicit =!= {},
         MessageDialog[iL[
-          "\[WarningSign] Confidential[] で宣言したセル (" <> ToString[Length[explicit]] <> " 個) は、秘匿 3・公開に下げられません。",
+          "\[WarningSign] Confidential[] で宣言したセル (" <> ToString[Length[explicit]] <> " 個) は、PL 0.5 以下に下げられません。",
           "\[WarningSign] Cells declared with Confidential[] cannot be lowered."]];
         idxs = Complement[idxs, explicit];
         If[idxs === {}, Return[$Failed]]]];
@@ -35142,8 +36020,7 @@ iDeclareSelectedTier[pl_?NumericQ] :=
       Scan[Quiet @ NBAccess`NBCellSetTaggingRule[nb, #, {"claudecode", "declassified"}, Inherited] &,
         Lookup[Select[res, MemberQ[{"NotEncrypted", "Marked"}, #Result] &], "CellIdx", {}]];
       If[up =!= {}, Quiet @ iEnsureCellEpilog[nb]],
-      (* PL 0.5 以下で印を付けたセル。保存していないノートでは段 2 で暗号化されることもある: 置物は機密の印を持つので、
-         その変数は走査が機密のまま扱う (ここでは外さない) *)
+      (* PL 0.5 以下で印を付けたセル (平文のまま。2026-12-20 より前は、保存していないノートでは段 2 で暗号化していた) *)
       down = Lookup[Select[res, #Result === "Marked" &], "CellIdx", {}];
       Scan[iUnregisterConfidentialVars[Lookup[names, #, {}]] &, down];
       Scan[Function[i,
@@ -35156,28 +36033,44 @@ iDeclareSelectedTier[pl_?NumericQ] :=
   ];
 
 (* パレットの秘匿のボタン 1 つ (幅 54 の 2 列)。ポインタを載せると、何をするかが出る。
-   ボタンの文字は「秘匿1」など (2026-12-13 所有者: 「段」は変なので「秘匿」に。文書 16 の 11.40 節の段 1〜3 と同じもの) *)
+   ボタンの文字は「秘匿1」など (2026-12-13 所有者: 「段」は変なので「秘匿」に。文書 16 の 11.40 節の段 1〜3 と同じもの)。
+   2026-12-20 (11.44〜11.46 節、所有者の決定): PL は単調に増えるので、ボタンは意味の変わる値だけにする。
+     0.95 セキュリティキーの鍵で暗号化する最小値 / 0.6 ローカルの LLM を強制 / 0.26 kimi・GLM (上限 0.25) には渡さず、Claude・GPT (上限 0.5) には渡す /
+     0.1 どの LLM にも渡せるが、確かめずに Web に出してはいけない / 0.0 確かめずに Web に出してよい。
+   0.9 のボタンは無い: 送り先も保管も 0.6 と同じになる。保管はボタンでなく PL とノートの保管先で決まり、0.6 も LocalState のノートのほかは OS の鍵 (秘匿 2) で暗号化する。0.5 までは、どこのノートでも平文 (11.47 節) *)
 iClaudePaletteTierButton[k_Integer] :=
   With[{spec = Lookup[<|
-      1 -> {1.0, iL["秘匿1 1.0", "T1 1.0"], RGBColor[0.75, 0.15, 0.15],
-        iL["秘匿 1 (PL 1.0): 選んだセルを、その場でセキュリティキーの鍵で暗号化します。", "Tier 1 (PL 1.0): encrypt the selected cells with the security-key key."]},
-      2 -> {0.9, iL["秘匿2 0.9", "T2 0.9"], RGBColor[0.85, 0.45, 0.10],
-        iL["秘匿 2 (PL 0.9): 選んだセルを、その場で OS の鍵で暗号化します (Dropbox のノート)。開くときにセキュリティキーは要りません。",
-          "Tier 2 (PL 0.9): encrypt the selected cells with the OS key (Dropbox notebooks)."]},
-      3 -> {0.5, iL["秘匿3 0.5", "T3 0.5"], RGBColor[0.25, 0.55, 0.30],
-        iL["秘匿 3 (PL 0.5): 選んだセルを平文のまま PL 0.5 にします (Dropbox のノート)。赤い機密の印は外れます。",
-          "Tier 3 (PL 0.5): keep the selected cells in plain text with PL 0.5 (Dropbox notebooks)."]},
-      0 -> {0.0, iL["公開 0.0", "Public"], RGBColor[0.50, 0.50, 0.50],
-        iL["公開 (PL 0.0): 選んだセルを平文のまま PL 0 にし、機密の印と変数の機密の登録を外します。",
-          "Public (PL 0.0): plain text, PL 0; removes confidential marks and variable registrations."]}|>, k]},
+      1 -> {0.95, iL["秘匿1 0.95", "T1 0.95"], RGBColor[0.75, 0.15, 0.15],
+        iL["秘匿 1 (PL 0.95): 選んだセルを、その場でセキュリティキーの鍵で暗号化します。", "Tier 1 (PL 0.95): encrypt the selected cells with the security-key key."]},
+      2 -> {0.6, iL["ローカル 0.6", "Local 0.6"], RGBColor[0.85, 0.45, 0.10],
+        iL["ローカル (PL 0.6): クラウドの LLM には渡しません。このセルに書いた ClaudeEval も、ローカルのモデルで動きます。その場で OS の鍵で暗号化し (セルの見出しは「秘匿 2」。LocalState のノートでは平文のまま)、LLM の文脈に入るのは見出しの 1 行だけです。開くときにセキュリティキーは要りません。",
+          "Local (PL 0.6): never sent to a cloud LLM; a ClaudeEval written in this cell runs on the local model. The cell is encrypted with the OS key (no security key to open it; a notebook in LocalState keeps it in plain text), and only its one-line summary is in the context of an LLM."]},
+      3 -> {0.26, iL["制限 0.26", "Limited 0.26"], RGBColor[0.25, 0.55, 0.30],
+        iL["制限 (PL 0.26): 選んだセルを平文のまま PL 0.26 にします。ClaudeEval は、Claude・GPT には渡し、kimi・GLM には渡しません。赤い機密の印は外れます。",
+          "Limited (PL 0.26): keep the selected cells in plain text with PL 0.26. ClaudeEval sends them to Claude and GPT, not to kimi and GLM."]},
+      4 -> {0.1, iL["要確認 0.1", "Check 0.1"], RGBColor[0.25, 0.50, 0.60],
+        iL["要確認 (PL 0.1): 選んだセルを平文のまま PL 0.1 にします。kimi・GLM も含めて、どの LLM にも渡せます。確かめずに Web に出してはいけない印です。赤い機密の印は外れます。",
+          "Check first (PL 0.1): keep the selected cells in plain text with PL 0.1. Any LLM may receive them; they must be checked before going on the Web."]},
+      0 -> {0.0, iL["公開 0.0", "Public 0.0"], RGBColor[0.50, 0.50, 0.50],
+        iL["公開 (PL 0.0): 選んだセルを平文のまま PL 0 にし、機密の印と変数の機密の登録を外します。確かめずに Web に出してよいセルに使います。",
+          "Public (PL 0.0): plain text, PL 0; removes confidential marks and variable registrations. For cells that may go on the Web unchecked."]}|>, k]},
     With[{pl = spec[[1]]},
       Tooltip[iClaudePaletteButton2[spec[[2]], spec[[3]], iDeclareSelectedTier[pl]], spec[[4]]]]];
+(* \:30d1\:30ec\:30c3\:30c8\:306e [\:30b9\:30ad\:30e3\:30f3]\:30022026-12-20 (\:6587\:66f8 16 \:306e 11.41 \:7bc0): \:524d\:306f\:6a5f\:5bc6\:306e\:5370 (\:8272\:3068\:30bf\:30b0) \:3092\:4ed8\:3051\:76f4\:3059\:3060\:3051\:3067\:3001\:5370\:306e\:4ed8\:3044\:305f\:30bb\:30eb\:306f\:5e73\:6587\:306e\:307e\:307e\:6b8b\:308a\:3001
+   \:7d50\:679c\:3082\:51fa\:306a\:304b\:3063\:305f\:3002\:5370\:3092\:4ed8\:3051\:76f4\:3057\:305f\:3042\:3068\:3001\:5370\:306e\:4ed8\:3044\:305f\:5e73\:6587\:306e\:30bb\:30eb (\:8a55\:4fa1\:306e\:51fa\:529b\:3082) \:3092\:3001\:79d8\:533f\:306e\:30dc\:30bf\:30f3\:3068\:540c\:3058\:9375\:3067\:6697\:53f7\:5316\:3059\:308b\:3002
+   \:6697\:53f7\:5316\:306e\:524d\:306b\:6570\:3092\:898b\:305b\:3066\:5c0b\:306d\:3001\:7d50\:679c\:306f\:5fc5\:305a\:7a93\:3067\:77e5\:3089\:305b\:308b (SourceVaultNBEncDeclare[nb, "Marked"])\:3002
+   \:307b\:304b\:304b\:3089\:547c\:3070\:308c\:308b ScanConfidentialCells (MarkConfidential\:30fb\:79d8\:533f\:306e\:30dc\:30bf\:30f3\:30fb\:9001\:4fe1\:306e\:524d\:306a\:3069) \:306f\:3001\:4eca\:307e\:3067\:3069\:304a\:308a\:5370\:3060\:3051\:3067\:3001\:6697\:53f7\:5316\:3057\:306a\:3044 *)
 iScanAndReport[] :=
   Module[{n, nb},
     nb = Quiet[InputNotebook[]];
     If[Head[nb] =!= NotebookObject, Return[$Failed]];
     Quiet[iInstallCellEpilog[nb]];
-    ScanConfidentialCells[nb]
+    n = ScanConfidentialCells[nb];
+    If[Length[DownValues[SourceVault`SourceVaultNBEncDeclare]] === 0,
+      MessageDialog[iL["\:6a5f\:5bc6\:306e\:5370\:3092\:4ed8\:3051\:76f4\:3057\:307e\:3057\:305f\:3002SourceVault (\:30bb\:30eb\:306e\:6697\:53f7\:5316) \:304c\:8aad\:307f\:8fbc\:307e\:308c\:3066\:3044\:306a\:3044\:306e\:3067\:3001\:6697\:53f7\:5316\:306f\:3057\:3066\:3044\:307e\:305b\:3093\:3002",
+        "The confidential marks were updated. SourceVault (cell encryption) is not loaded, so nothing was encrypted."]];
+      Return[n]];
+    SourceVault`SourceVaultNBEncDeclare[nb, "Marked", "Confirm" -> True, "Notify" -> True]
   ];
 
 (* \[HorizontalLine]\[HorizontalLine]\[HorizontalLine] \:30af\:30e9\:30a6\:30c9\:516c\:958b\:5ba3\:8a00 (Stage 9 P1 Step 2) \[HorizontalLine]\[HorizontalLine]\[HorizontalLine]
@@ -36062,7 +36955,7 @@ iUltraProviderAvailableQ[provider_String] :=
   Module[{info},
     If[provider === "claudecode" && ! TrueQ[Quiet @ FileExistsQ[$ClaudeExe]],
       Return[False]];
-    info = Lookup[$iRateLimitInfoByProvider, provider, None];
+    info = Lookup[$iRateLimitInfoByProvider, iTrainingLimitKey[provider], None];
     ! TrueQ[Quiet @ Check[iRateLimitInfoActiveQ[info], False]]];
 iUltraProviderAvailableQ[_] := False;
 
@@ -36149,7 +37042,8 @@ iRunOrchConsensusFromCells[] := Module[
   $iJobActiveNb = None;
   iSafeSetWindowStatus[nb, "[spec] starting..."];
 
-  proc = StartProcess[iBackgroundKernelCommand[$iOrchConsensusDriver, cfgFile]];
+  proc = iTrainingWithChildFlag[nb,
+    StartProcess[iBackgroundKernelCommand[$iOrchConsensusDriver, cfgFile]]];
   jobId = "orchcons-" <> StringReplace[CreateUUID[], "-" -> ""];
   $iOrchConsensusJobs[jobId] = <|"Nb" -> nb, "ResultFile" -> resultFile, "SpecOut" -> specOut,
     "ProgressFile" -> progressFile,
@@ -36408,7 +37302,7 @@ iSpecImplEnsureSessionBackend[] := Module[{workerFile, inner, launcher, backend}
         $iSpecImplMaxWaitSeconds + 300]]],
     $iSpecImplSessionLauncher];
   launcher = With[{lf = inner},
-    Function[spec, Module[{r = lf[spec]},
+    Function[spec, Module[{r = iTrainingWithChildFlag[Automatic, lf[spec]]},
       If[AssociationQ[r],
         $iSpecImplSessionLastLaunch = Append[r,
           "SpoolDir" -> Lookup[spec, "SpoolDir", None]]];
@@ -37420,7 +38314,8 @@ CreateImplementationWorkflow[name_String, approvedSpec_String, opts:OptionsPatte
         "Slug" -> slug|>]];
   If[! StringQ[jobId],
     (* legacy 経路 (session 不使用 / 起動失敗 fallback) *)
-    proc = StartProcess[iBackgroundKernelCommand[$iSpecImplDriver, cfgFile]];
+    proc = iTrainingWithChildFlag[nb,
+      StartProcess[iBackgroundKernelCommand[$iSpecImplDriver, cfgFile]]];
     jobId = "specimpl-" <> StringReplace[CreateUUID[], "-" -> ""];
     $iSpecImplJobs[jobId] = <|"Nb" -> nb, "Slug" -> slug, "Display" -> name,
       "ResultFile" -> resultFile, "ProgressFile" -> progressFile, "TargetDir" -> targetDir,
@@ -38182,12 +39077,17 @@ ShowClaudePalette[] := (
 
       (* \[HorizontalLine]\[HorizontalLine] \:6a5f\:5bc6\:30bb\:30eb\:7ba1\:7406 \[HorizontalLine]\[HorizontalLine] *)
       Style[iL[" \:6a5f\:5bc6\:30bb\:30eb", " Confidential"], Bold, 8, GrayLevel[0.3]],
-      (* 2026-12-12 (文書 16 の 11.40 節): 旧い「機密マーク」「機密解除」を、保管の段の 4 つのボタンに替えた *)
+      (* 2026-12-12 (文書 16 の 11.40 節): 旧い「機密マーク」「機密解除」を、保管の段のボタンに替えた。
+         2026-12-20 (11.46 節): 0.95・0.6・0.26・0.1・0.0 の 5 つ。[スキャン] は半分の幅にして、最後の行に並べる *)
       iClaudePaletteButtonRow[iClaudePaletteTierButton[1], iClaudePaletteTierButton[2]],
-      iClaudePaletteButtonRow[iClaudePaletteTierButton[3], iClaudePaletteTierButton[0]],
-      iClaudePaletteButton[iL["\[RightTriangle] \:30b9\:30ad\:30e3\:30f3", "\[RightTriangle] Scan"],
-        RGBColor[0.4, 0.4, 0.65],
-        iScanAndReport[]],
+      iClaudePaletteButtonRow[iClaudePaletteTierButton[3], iClaudePaletteTierButton[4]],
+      iClaudePaletteButtonRow[iClaudePaletteTierButton[0],
+        Tooltip[
+          iClaudePaletteButton2[iL["\[RightTriangle] \:30b9\:30ad\:30e3\:30f3", "\[RightTriangle] Scan"],
+            RGBColor[0.4, 0.4, 0.65],
+            iScanAndReport[]],
+          iL["\:30ce\:30fc\:30c8\:5168\:4f53\:3092\:8abf\:3079\:3066\:6a5f\:5bc6\:306e\:5370\:3092\:4ed8\:3051\:76f4\:3057\:3001\:5370\:306e\:4ed8\:3044\:305f\:5e73\:6587\:306e\:30bb\:30eb (\:5165\:529b\:30fb\:672c\:6587\:30fb\:51fa\:529b) \:3092\:6697\:53f7\:5316\:3057\:307e\:3059\:3002\:6697\:53f7\:5316\:306e\:524d\:306b\:6570\:3092\:898b\:305b\:3066\:5c0b\:306d\:307e\:3059\:3002",
+            "Update the confidential marks of the whole notebook, then encrypt the marked plain-text cells (asks first)."]]],
 
       (* \[HorizontalLine]\[HorizontalLine] \:30af\:30e9\:30a6\:30c9\:516c\:958b\:5ba3\:8a00 (Stage 9 P1 Step 2) \[HorizontalLine]\[HorizontalLine] *)
       Style[iL[" \:30d7\:30e9\:30a4\:30d0\:30b7\:30fc", " Privacy"], Bold, 8, GrayLevel[0.3]],
@@ -38307,9 +39207,12 @@ ShowClaudePalette[] := (
                 iPaletteSyncClaudeModel[];
                 iSavePaletteSettings[InputNotebook[]]],
               Appearance -> "Frameless"],
-            Dynamic[
-              If[StringQ[$iPaletteModelName] && $iPaletteModelName =!= "",
-                $iPaletteModelName, iL["\:672a\:8a2d\:5b9a", "unset"]]]],
+            (* 2026-12-14: no Dynamic in the tooltip. A tooltip's own Dynamic was synchronous: the front end waited for
+               the kernel when the pointer was on the button, and during a long evaluation (the saved prompt
+               "new mail", 12-13, 14 minutes) it showed "abort dynamic evaluation" on the palette. The text is made
+               by the enclosing asynchronous Dynamic, which is evaluated again when $iPaletteModelName changes. *)
+            If[StringQ[$iPaletteModelName] && $iPaletteModelName =!= "",
+              $iPaletteModelName, iL["\:672a\:8a2d\:5b9a", "unset"]]],
           (* lmstudio/freetoken: refresh the live model list on demand *)
           If[iLocalOAIProviderQ[$iPaletteProvider],
             Tooltip[
@@ -38349,12 +39252,28 @@ ShowClaudePalette[] := (
               iPaletteSyncLMStudioEffort[];
               iSavePaletteSettings[InputNotebook[]]]),
             Appearance -> "Frameless"],
-          Dynamic[
-            If[iLocalOAIProviderQ[$iPaletteProvider],
-              iL["\:6a19\:6e96\:30e2\:30c7\:30eb (\:30ed\:30fc\:30ab\:30eb LLM) \:306e reasoning\:3002Off/Low/Medium/High/Max \:3092\:5faa\:74b0\:3002Off = thinking \:7121\:52b9\:3002",
-                 "Reasoning for the standard local LLM model. Cycles Off/Low/Medium/High/Max; Off disables thinking."],
-              iL["\:6a19\:6e96\:30e2\:30c7\:30eb\:306e\:30a8\:30d5\:30a9\:30fc\:30c8 (Claude Code CLI \:306e --effort)\:3002",
-                 "Effort for the standard model (Claude Code CLI --effort)."]]]],
+          (* 2026-12-14: no synchronous Dynamic in the tooltip (see the model tooltip above); the enclosing
+             asynchronous Dynamic tracks $iPaletteProvider through this If *)
+          If[iLocalOAIProviderQ[$iPaletteProvider],
+            iL["\:6a19\:6e96\:30e2\:30c7\:30eb (\:30ed\:30fc\:30ab\:30eb LLM) \:306e reasoning\:3002Off/Low/Medium/High/Max \:3092\:5faa\:74b0\:3002Off = thinking \:7121\:52b9\:3002",
+               "Reasoning for the standard local LLM model. Cycles Off/Low/Medium/High/Max; Off disables thinking."],
+            iL["\:6a19\:6e96\:30e2\:30c7\:30eb\:306e\:30a8\:30d5\:30a9\:30fc\:30c8 (Claude Code CLI \:306e --effort)\:3002",
+               "Effort for the standard model (Claude Code CLI --effort)."]]],
+        SynchronousUpdating -> False],
+      (* ---- 入力の学習利用 (2026-12-20)。選択中の provider で切り替えられるときだけ押せる。
+         切り替えられない provider では状態だけを灰色で出す。規約に疑いがあれば「可能性あり」。
+         ツールチップは文字列 (自前の Dynamic を持たせない。上のモデル行の注記を参照)。 ---- *)
+      Dynamic[
+        With[{info = iPaletteTrainingInfo[]},
+          Tooltip[
+            Button[
+              Style[iPaletteTrainingLabel[info], 9, Bold, iPaletteTrainingColor[info]],
+              iPaletteToggleTraining[],
+              Enabled -> TrueQ[info["Switchable"]],
+              Appearance -> "Frameless"],
+            iPaletteTrainingTooltip[info]]],
+        TrackedSymbols :> {$iPaletteProvider, $iPaletteAllowTraining, $iPaletteFallback,
+          $ClaudeAllowTraining, $ClaudeTrainingPolicy},
         SynchronousUpdating -> False],
       (* ---- $ClaudePrivateModel (\:79d8\:5bc6\:30c7\:30fc\:30bf\:51e6\:7406\:7528)\:3002
          PL 1.0 = \:30ed\:30fc\:30ab\:30eb\:5b9f\:884c\:30d7\:30ed\:30d0\:30a4\:30c0\:306e\:307f\:5faa\:74b0\:53ef\:3002
@@ -38432,14 +39351,16 @@ ShowClaudePalette[] := (
             Background -> RGBColor[1., 0.93, 0.93], FrameStyle -> None,
             RoundingRadius -> 3, FrameMargins -> {{1, 1}, {0, 0}},
             ContentPadding -> False, ImageMargins -> 0],
-          Dynamic[iL[
+          (* 2026-12-14: no synchronous Dynamic in the tooltip (see the model tooltip above); the enclosing
+             asynchronous Dynamic tracks $iPalettePrivateModelName through this expression *)
+          iL[
             "\:79d8\:5bc6\:30c7\:30fc\:30bf\:51e6\:7406\:7528 $ClaudePrivateModel\:3002\:30d7\:30e9\:30a4\:30d0\:30b7\:30fc\:30ec\:30d9\:30eb 1.0 (\:30ed\:30fc\:30ab\:30eb\:5b9f\:884c) \:306e\:307f\:9078\:629e\:53ef\:3002\:73fe\:5728: ",
             "Private-data model $ClaudePrivateModel (privacy level 1.0 local only). Current: "] <>
             If[!StringQ[$iPalettePrivateModelName] ||
                 $iPalettePrivateModelName === "",
               iL["\:672a\:8a2d\:5b9a", "unset"], $iPalettePrivateModelName] <>
             iL["\n E: \:79d8\:5bc6\:30e2\:30c7\:30eb\:306e reasoning\:3002Off/Low/Medium/High/Max\:3002Off = thinking \:7121\:52b9 (\:65e2\:5b9a Medium)\:3002",
-               "\n E: reasoning for the private model. Off/Low/Medium/High/Max; Off disables thinking (default Medium)."]]],
+               "\n E: reasoning for the private model. Off/Low/Medium/High/Max; Off disables thinking (default Medium)."]],
         SynchronousUpdating -> False],
       Dynamic[
         Button[
@@ -38635,7 +39556,7 @@ ShowClaudePalette[] := (
 
     }, Alignment -> Center, Spacings -> 0],
     TrackedSymbols :> {$iPaletteModel, $iPaletteEffort, $iPalettePrivateEffort,
-      $iPaletteFallback, $iPaletteUpdateApiMd, $iPaletteTurnWikiAuto},
+      $iPaletteFallback, $iPaletteAllowTraining, $iPaletteUpdateApiMd, $iPaletteTurnWikiAuto},
     (* 2026-06-12 (freeze fix 3): パレットは常時表示のため、同期 Dynamic だと
        カーネルが長時間評価 (承認済み提案コードの同期実行等) で占有されている間、
        FE が再描画のたびに Dynamic 応答を待って UI スレッドごとブロックし
@@ -40446,7 +41367,7 @@ AddToPalettesMenu[{{"Claude Code",
 iDeferOutputDeclassify[nb_NotebookObject, cellIdx_Integer, wasDependent_] :=
   With[{pNb = nb, icIdx = cellIdx, dep = wasDependent},
     SessionSubmit[
-      Module[{nCells, attempts = 0, ocStyle, declOpts},
+      Module[{attempts = 0, outs, prev = {}, declOpts},
         declOpts = If[TrueQ[dep],
           ClaudeCode`Private`$declassifiedDependentCellOpts,
           ClaudeCode`Private`$declassifiedDirectCellOpts];
@@ -40457,18 +41378,17 @@ iDeferOutputDeclassify[nb_NotebookObject, cellIdx_Integer, wasDependent_] :=
              \:30bb\:30eb\:4e00\:89a7\:304c\:30ad\:30e3\:30c3\:30b7\:30e5\:3055\:308c\:3066\:3044\:308b\:305f\:3081\:3001\:6bce\:56de\:7121\:52b9\:5316\:3057\:306a\:3044\:3068
              \:8a55\:4fa1\:5f8c\:306b\:751f\:6210\:3055\:308c\:308b Output \:30bb\:30eb\:3092\:6c38\:9060\:306b\:898b\:843d\:3068\:3059 (icIdx<nCells \:304c\:507d) *)
           NBAccess`NBInvalidateCellsCache[pNb];
-          nCells = NBAccess`NBCellCount[pNb];
-          If[nCells > 0 && icIdx > 0 && icIdx < nCells,
-            ocStyle = NBAccess`NBCellStyle[pNb, icIdx + 1];
-            If[MemberQ[{"Output", "Print"}, ocStyle],
-              ClaudeCode`Private`iSetConfidentialTagValue[pNb, icIdx + 1, False];
-              NBAccess`NBCellSetTaggingRule[pNb, icIdx + 1,
-                {"claudecode", "declassified"},
-                If[TrueQ[dep], "dependent", "direct"]];
-              NBAccess`NBCellSetOptions[pNb, icIdx + 1, Sequence @@ declOpts];
-              Break[]
-            ]
-          ]
+          (* 2026-12-20: \:51fa\:529b\:3059\:3079\:3066\:306b (Message\:30fbEcho \:3082)\:3002\:6697\:53f7\:5316\:3057\:305f\:51fa\:529b\:306f\:89e6\:308c\:306a\:3044 *)
+          outs = ClaudeCode`Private`iFollowingOutputIndices[pNb, icIdx];
+          Do[
+            ClaudeCode`Private`iSetConfidentialTagValue[pNb, j, False];
+            NBAccess`NBCellSetTaggingRule[pNb, j,
+              {"claudecode", "declassified"},
+              If[TrueQ[dep], "dependent", "direct"]];
+            NBAccess`NBCellSetOptions[pNb, j, Sequence @@ declOpts],
+            {j, Complement[outs, prev]}];
+          If[outs =!= {} && outs === prev, Break[]];
+          prev = outs
         ]
       ]
     ]
@@ -42580,7 +43500,7 @@ iILaunchChunkAsync[chunk_Association, prompt_String,
       (* \[HorizontalLine]\[HorizontalLine] ClaudeCode: bat \:7d4c\:7531 \[HorizontalLine]\[HorizontalLine] *)
       provider === "claudecode",
         batFile = iMakeBat[promptFile, outFile, {}];
-        proc    = Quiet @ StartProcess[{"cmd", "/c", batFile}];
+        proc    = Quiet @ iTrainingLaunch[batFile, StartProcess[{"cmd", "/c", batFile}]];
         If[Head[proc] === ProcessObject,
           <|"proc"->proc, "outFile"->outFile, "promptFile"->promptFile,
             "batFile"->batFile, "provider"->provider,
@@ -42697,7 +43617,7 @@ iICollectChunkResultCore[runState_Association, timeout_: Automatic] :=
     Which[
       (* \:30bf\:30a4\:30e0\:30a2\:30a6\:30c8 *)
       elapsed > resolvedTimeout,
-        Quiet @ KillProcess[proc];
+        iKillRunProc[runState];
         Quiet @ DeleteFile[Lookup[runState, "batFile", ""]];
         Quiet @ DeleteFile[Lookup[runState, "promptFile", ""]];
         <|"status"->"Failed", "result"->None,
@@ -43067,8 +43987,7 @@ LLMGraphDAGCancel[jobId_String] :=
     nodes = job["nodes"];
     Scan[Module[{n = nodes[#]},
       If[Lookup[n, "status", ""] === "running",
-        Quiet @ KillProcess[
-          Lookup[Lookup[n, "runState", <||>], "proc", None]]]] &,
+        iKillRunProc[Lookup[n, "runState", <||>]]]] &,
       Keys[nodes]];
     $iLLMGraphDAGJobs = KeyDrop[$iLLMGraphDAGJobs, jobId];
     KeyDropFrom[$claudeProgress, jobId];
@@ -43091,8 +44010,7 @@ LLMGraphDAGStop[jobId_String] :=
     (* running \:30ce\:30fc\:30c9\:3092 kill \[RightArrow] failed *)
     Scan[Module[{n = nodes[#]},
       If[Lookup[n, "status", ""] === "running",
-        Quiet @ KillProcess[
-          Lookup[Lookup[n, "runState", <||>], "proc", None]];
+        iKillRunProc[Lookup[n, "runState", <||>]];
         n["status"]   = "failed";
         n["error"]    = "Stopped by user";
         n["runState"] = None;
@@ -43372,8 +44290,7 @@ LLMGraphDAGMarkFailed[jobId_String, nodeIds_List, reason_String:"Manual"] :=
         n = nodes[#];
         (* running \:30ce\:30fc\:30c9\:306f\:30d7\:30ed\:30bb\:30b9\:3092 kill *)
         If[Lookup[n, "status", ""] === "running",
-          Quiet @ KillProcess[
-            Lookup[Lookup[n, "runState", <||>], "proc", None]]];
+          iKillRunProc[Lookup[n, "runState", <||>]]];
         n["status"]   = "failed";
         n["error"]    = reason;
         n["result"]   = None;
@@ -44806,8 +45723,7 @@ iLLMGraphDAGTick[jobId_String] :=
               If[AssociationQ[nd] &&
                  MemberQ[{"pending", "running"}, Lookup[nd, "status", ""]],
                 If[Lookup[nd, "status", ""] === "running",
-                  Quiet @ KillProcess[
-                    Lookup[Lookup[nd, "runState", <||>], "proc", None]];
+                  iKillRunProc[Lookup[nd, "runState", <||>]];
                   (* 2026-09-09: a URLSubmit tool-loop node has no proc; abort
                      its task too, or the local LLM keeps generating for the
                      whole round after the job is already dead (field: LM Studio
@@ -44917,7 +45833,7 @@ LLMGraphExecute[job_Association, opts:OptionsPattern[]] :=
     taskSym = Unique["iIJobTask"];
     taskExpr = With[{jid = jobID, ts = taskSym},
       SessionSubmit[ScheduledTask[
-        iIJobTick[jid, ts],
+        If[! iClaudeFETalkingQ[], iIJobTick[jid, ts]],
         1]]];
     If[TrueQ[optsA["Verbose"]],
       Print[Style["  \:23f1 \:30dd\:30fc\:30ea\:30f3\:30b0\:958b\:59cb (1s\:9593\:9694)", Gray]]];
@@ -44978,8 +45894,7 @@ LLMGraphExecuteCancel[jobID_String] :=
     KeyValueMap[
       Function[{cid, chunk},
         If[Lookup[chunk, "Status", ""] === "Running",
-          Quiet @ KillProcess[
-            Lookup[Lookup[chunk, "RunState", <||>], "proc", None]]]],
+          iKillRunProc[Lookup[chunk, "RunState", <||>]]]],
       chunks];
     $iIRunningJobs = KeyDrop[$iIRunningJobs, jobID];
     Print[Style["\:23f9 \:30ad\:30e3\:30f3\:30bb\:30eb\:5b8c\:4e86: ", Bold, Orange], jobID];
@@ -45365,7 +46280,7 @@ iClaudeProcessFileLaunchNodeB[prompt_String] :=
     BinaryWrite[strm, ExportString[norm["text"], "Text", CharacterEncoding -> "UTF-8"]];
     Close[strm];
     batFile = iMakeBat[promptFile, outFile, norm["imageDirs"]];
-    proc = StartProcess[{"cmd", "/c", batFile}];
+    proc = iTrainingLaunch[batFile, StartProcess[{"cmd", "/c", batFile}]];
     <|"proc" -> proc, "outFile" -> outFile, "batFile" -> batFile,
       "promptFile" -> promptFile|>
   ];
@@ -47130,7 +48045,10 @@ Options[ClaudeBuildRuntimeAdapter] = {
 ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
   Module[{accessLevel, secrets, maxCont, syncProv, provider,
           useFallback, contCount = 0, prevSig = "", accessSpec, modelSpec,
-          timeoutOpt, execTimeout, mediaFiles},
+          timeoutOpt, execTimeout, mediaFiles,
+          (* 2026-12-14 (成績tmp.nb): いま実行した提案の文面と、その結果を LLM に見せたほうがよいか。
+             ExecuteProposal / RedactResult が書き、ShouldContinue が読む (下の ShouldContinue の注記) *)
+          turnText = None, turnTextFresh = False, turnNeedsLook = False},
 
     accessLevel = OptionValue["AccessLevel"];
     secrets     = OptionValue["Secrets"];
@@ -47664,12 +48582,13 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
           Close[strm];
           
           (* stream-json \:5f62\:5f0f\:306e\:30d0\:30c3\:30c1\:30d5\:30a1\:30a4\:30eb \[LongDash] \:65e7\:30d1\:30b9\:3068\:540c\:3058 *)
-          batFile = iMakeBatStreamJson[promptFile, outFile,
-            norm["imageDirs"], False, {}];
+          batFile = Block[{$iTrainingNotebook = nb},
+            iMakeBatStreamJson[promptFile, outFile,
+              norm["imageDirs"], False, {}]];
           If[batFile === $Failed,
             Print["  [RT-Async] ERROR: iMakeBatStreamJson returned $Failed"];
             Return[$Failed]];
-          proc = StartProcess[{"cmd", "/c", batFile}];
+          proc = iTrainingLaunch[batFile, StartProcess[{"cmd", "/c", batFile}]];
           
           <|"proc"       -> proc,
             "outFile"    -> outFile,
@@ -47950,10 +48869,20 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
 
             (* AutoEvaluate \:7981\:6b62\:64cd\:4f5c \[RightArrow] \:627f\:8a8d\:5fc5\:8981 *)
             StringQ[code] && iIsAutoEvalProhibited[code],
-              <|"Decision" -> "NeedsApproval",
-                "ReasonClass" -> "AccessEscalationRequired",
-                "VisibleExplanation" ->
-                  "Code modifies access scope. Review required."|>,
+              (* 2026-12-14 (アクセスレベル変更.nb): 索引の段 ("AccessLevel" -> 数) を選ぶだけの式は、承認待ちではなく
+                 「段を選ぶ」待ちにする (iALChoiceTryValidation。表示のコールバックが段のボタンを書き、時間切れなら
+                 モデルが扱える段で自動的に続ける)。それ以外は今までどおり *)
+              With[{alv = Quiet @ Check[
+                  iALChoiceTryValidation[proposal, heldExpr, code, accessSpec,
+                    nb, typoRepair],
+                  None]},
+                If[AssociationQ[alv],
+                  iClaudeFreezeLog["validate-alchoice", ""];
+                  alv,
+                  <|"Decision" -> "NeedsApproval",
+                    "ReasonClass" -> "AccessEscalationRequired",
+                    "VisibleExplanation" ->
+                      "Code modifies access scope. Review required."|>]],
 
             (* \:5b58\:5728\:3057\:306a\:3044 head \:304c\:5b9f\:5728\:306e System \:30b7\:30f3\:30dc\:30eb\:304b\:3089 1 \:6587\:5b57\:5dee \[RightArrow]
                \:7dbb\:308a\:8aa4\:308a\:3068\:3057\:3066\:4fee\:5fa9\:30bf\:30fc\:30f3\:3078\:3002\:30e6\:30fc\:30b6\:30fc\:306b\:627f\:8a8d\:3092\:6c42\:3081\:308b\:3079\:304d
@@ -48005,6 +48934,11 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
         Module[{heldExpr, propExpectedSec, effectiveTimeout,
                 confVarNames, asyncResult, userApprovalMode},
           heldExpr = proposal["HeldExpr"];
+          (* 2026-12-14 (成績tmp.nb): この提案の文面を ShouldContinue のために覚える。
+             文面の無い提案 (mathematica_eval ツールの実行など) は覚えない = 従来の判定のまま *)
+          turnText = If[AssociationQ[proposal], Lookup[proposal, "TextResponse", None], None];
+          turnTextFresh = StringQ[turnText];
+          turnNeedsLook = False;
           (* Phase C-lite (2026-06-03): ユーザーが承認 UI で明示承認した proposal は
              "UserApproved" -> True が刻まれている (ClaudeApproveProposal が付与)。
              その場合 NBExecuteHeldExpr に ApprovalMode -> "UserApproved" を渡し、
@@ -48015,6 +48949,10 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
              所有者の承認ではない。ClaudeApproveProposal は UserApproved を刻むが、ここで "None" に戻す
              (NBAccess は元の判定 Permit のまま実行する。NeedsApproval の頭を昇格させない)。 *)
           If[iRuntimeAtRestMainLinkValidationQ[validationResult],
+            userApprovalMode = "None"];
+          (* 2026-12-14: 「段を選ぶ」待ちから来た実行 (段のボタン・時間切れ) も同じ。選んだのは索引の段で、
+             承認の要る頭の承認ではない (NBAccess は元の判定 Permit のまま実行する) *)
+          If[iALChoiceValidationQ[validationResult],
             userApprovalMode = "None"];
           (* \:518d\:5b9f\:884c\:7528: LLM \:751f\:6210\:30b3\:30fc\:30c9\:3082\:542b\:3081\:3001\:5b9f\:884c\:3059\:308b\:5f0f\:3092 InputForm \:6587\:5b57\:5217\:5316\:3057\:3066
              \:5171\:6709\:5909\:6570\:306b\:683c\:7d0d\:3002SaveLastPrompt \:304c\:62fe\:3063\:3066 TargetExprString \:306b\:4fdd\:5b58\:3057\:3001
@@ -48124,6 +49062,8 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
           (* 2026-12-05: 「メインの評価で実行する」待ちから来た実行は、別カーネルへ回さない
              (別カーネルでは解錠を尋ねられない。ここで実行するために待たせた) *)
           If[! iRuntimeAtRestMainLinkValidationQ[validationResult] &&
+             (* 2026-12-14: 段のボタンから来た実行も同じ (ボタンの本体で、キーを尋ねられる評価として実行する) *)
+             ! iALChoiceValidationQ[validationResult] &&
              iShouldExecuteAsync[heldExpr, asyncSpec, effectiveTimeout],
             asyncResult = iSubmitParallelExecution[heldExpr, asyncSpec, effectiveTimeout];
             If[AssociationQ[asyncResult] &&
@@ -48242,6 +49182,12 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
             If[AssociationQ[iExecR],
               iExecR = Join[iExecR, <|"DisplayEligible" -> True,
                 "SourceVaultPrivacy" -> svPriv|>]];
+            (* 2026-12-14: 索引の段を LLM の提案と違う段に書き換えて実行したときは、結果に印を付ける
+               (RedactResult が LLM 向けの注記を足す: 段を上げて出し直す繰り返しを防ぐ) *)
+            If[AssociationQ[iExecR],
+              With[{aln = Quiet @ Check[iALChoiceExecNote[validationResult], None]},
+                If[AssociationQ[aln],
+                  iExecR = Append[iExecR, "AccessLevelChoice" -> aln]]]];
             iExecR]
         ]
       ],
@@ -48256,6 +49202,9 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
       (* \[HorizontalLine]\[HorizontalLine] RedactResult \[HorizontalLine]\[HorizontalLine] *)
       "RedactResult" -> Function[{executionResult, contextPacket},
         Module[{ctxAccessSpec},
+          (* 2026-12-14 (成績tmp.nb): 結果が失敗・空・解錠の断りなら、[DONE] 付きの提案でも LLM に結果を見せる
+             (ShouldContinue が読む)。式の頭と Status だけを見る。中身は LLM にも記録にも出さない *)
+          turnNeedsLook = TrueQ[Quiet @ iRuntimeResultNeedsLookQ[executionResult]];
           ctxAccessSpec = Lookup[contextPacket, "AccessSpec",
             <|"AccessLevel" -> accessLevel|>];
           ctxAccessSpec["Secrets"] = Join[
@@ -48282,16 +49231,41 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
                 ad = If[AssociationQ[executionResult],
                   Lookup[executionResult, "AtRestDeclined", None], None]},
               With[{red2 = If[AssociationQ[red] && AssociationQ[ad],
-                  iRuntimeAtRestAnnotateDeclined[red, ad], red]},
-                If[AssociationQ[red2] && AssociationQ[ar],
-                  iRuntimeAtRestAnnotateRedacted[red2, ar], red2]]]]
+                  iRuntimeAtRestAnnotateDeclined[red, ad], red],
+                  (* 2026-12-14: 索引の段を書き換えて実行した (段のボタン・時間切れ) ときの印 *)
+                  alc = If[AssociationQ[executionResult],
+                    Lookup[executionResult, "AccessLevelChoice", None], None]},
+                With[{red3 = If[AssociationQ[red2] && AssociationQ[ar],
+                    iRuntimeAtRestAnnotateRedacted[red2, ar], red2]},
+                  If[AssociationQ[red3] && AssociationQ[alc],
+                    iALChoiceAnnotateRedacted[red3, alc], red3]]]]]
         ]
       ],
       
       (* \[HorizontalLine]\[HorizontalLine] ShouldContinue: [DONE] \:30de\:30fc\:30ab\:30fc\:691c\:51fa + \:30ab\:30a6\:30f3\:30bf\:5b89\:5168\:5f01 \[HorizontalLine]\[HorizontalLine] *)
       "ShouldContinue" -> Function[{redactedResult, convState, turnCount},
-        Module[{msgs, lastMsg, lastText = "", hasDoneMarker = False, sig},
+        Module[{msgs, lastMsg, lastText = "", hasDoneMarker = False, sig,
+                ownTurn = False, ownDone = False, needsLook = False},
           contCount++;
+          (* 2026-12-14 (成績tmp.nb): ClaudeRuntime はこの関数を呼んだ「後」で今のターンを Messages に
+             足す。だから下の Last[Messages] は「1 つ前のターン」の文面で、[DONE] の判定は
+               1 つ前のターンに [DONE] がある -> いま実行したのは結果を確かめるターン。ここで終える
+             という意味になる ([DONE] 付きの式のあとに 1 回だけ確かめのターンをはさむ。Phase 20 の
+             :after daemon の作り)。この判定は「いまのターンの文面」を見ていなかったので、
+               1 回目: 式 + [DONE] (結果は失敗) -> Messages が空なので続行
+               2 回目: 式だけ ([DONE] 無し。結果を見て次を決めるつもり) -> 1 回目の [DONE] で打ち切り
+             となり、2 回目の結果 (Missing[...]) を LLM が見ないまま、説明なしで終わった。
+             いまのターンの文面は ExecuteProposal が turnText に覚えている。それを使って、
+             「1 つ前に [DONE] がある」ときでも次の 2 つの場合は終えない (ほかは従来どおり):
+               - いまのターンに [DONE] が無い (LLM は結果を見て続けるつもり)
+               - いまのターンに [DONE] はあるが、式の結果が失敗・空・解錠の断り (turnNeedsLook)
+             前より早く終えることは無い。回数は maxCont と ClaudeRuntime の MaxProposalIterations が抑える。
+             文面を覚えていない呼び出し (試験が直接呼ぶ・トランザクションの経路) は従来どおり。 *)
+          If[TrueQ[turnTextFresh] && StringQ[turnText],
+            ownTurn = True;
+            ownDone = StringContainsQ[turnText, "[DONE]" | "[done]" | "[Done]"];
+            needsLook = TrueQ[turnNeedsLook]];
+          turnTextFresh = False;
           (* \:4e88\:7b97\:30c1\:30a7\:30c3\:30af *)
           If[contCount > maxCont, Return[False, Module]];
           (* \:6700\:65b0 Messages \:306e TextResponse \:3092\:78ba\:8a8d *)
@@ -48302,8 +49276,17 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
             If[StringQ[lastText],
               hasDoneMarker = StringContainsQ[lastText,
                 "[DONE]" | "[done]" | "[Done]"]]];
-          (* [DONE] \:30de\:30fc\:30ab\:30fc\:304c\:3042\:308c\:3070\:5b8c\:4e86 *)
-          If[hasDoneMarker, Return[False, Module]];
+          (* [DONE] \:30de\:30fc\:30ab\:30fc\:304c\:3042\:308c\:3070\:5b8c\:4e86 (上の 2 つの場合を除く) *)
+          If[hasDoneMarker,
+            Which[
+              ! ownTurn, Return[False, Module],
+              ! ownDone,
+                iClaudeFreezeLog["continue-after-done",
+                  "the turn after a [DONE] proposed code without [DONE]"],
+              needsLook,
+                iClaudeFreezeLog["continue-after-done",
+                  "the result of a [DONE] proposal needs a look (failed / empty / refused)"],
+              True, Return[False, Module]]];
           (* 2026-06-18 (c) loop guard: two consecutive responses that are
              effectively identical (same URL set, etc.) mean the model is going
              in circles -> stop instead of burning more multi-minute rounds. *)
@@ -49328,6 +50311,8 @@ iRuntimeNotAwaitingNotice[___] := False;
 
 (* \:30bb\:30c3\:30b7\:30e7\:30f3\:5225\:6700\:7d42 runtimeId \:8ffd\:8de1 *)
 If[!AssociationQ[$iSessionRuntimeIds], $iSessionRuntimeIds = <||>];
+(* runtimeId -> \:305d\:306e runtime \:3092\:59cb\:3081\:305f\:3068\:304d\:306e\:30e2\:30c7\:30eb (2026-12-20\:3002iContinueEvalModelSpec \:304c\:3001\:7d9a\:3051\:3066\:3088\:3044\:304b\:3092\:898b\:308b) *)
+If[!AssociationQ[$iRuntimeModelSpecs], $iRuntimeModelSpecs = <||>];
 
 (* \:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550
    Core Integrity Check
@@ -49452,9 +50437,9 @@ iClaudeEvalViaRuntimeBridge[nb_NotebookObject, tag_String, task_String,
         Quiet @ Check[
           SessionSubmit[ScheduledTask[
             (* BreakPtr: 承認済みなら再入にも伝搬 (二重ブレーク防止) *)
-            Block[{$iLLMBreakpointBridgeApproved = bpap1},
+            iClaudeWhenFEFree[Block[{$iLLMBreakpointBridgeApproved = bpap1},
               iClaudeEvalViaRuntimeBridge[nb1, tag1, task1, img1, ae1,
-                ms1, pv1, ap1, to1, mf1]],
+                ms1, pv1, ap1, to1, mf1]], "bridge-retry"],
             {5, 1}]],
           $Failed]];
       Return[Null]];
@@ -49476,9 +50461,9 @@ iClaudeEvalViaRuntimeBridge[nb_NotebookObject, tag_String, task_String,
         Quiet @ Check[
           SessionSubmit[ScheduledTask[
             (* BreakPtr: 承認済みなら再入にも伝搬 (二重ブレーク防止) *)
-            Block[{$iLLMBreakpointBridgeApproved = bpap1},
+            iClaudeWhenFEFree[Block[{$iLLMBreakpointBridgeApproved = bpap1},
               iClaudeEvalViaRuntimeBridge[nb1, tag1, task1, img1, ae1,
-                ms1, pv1, ap1, to1, mf1]],
+                ms1, pv1, ap1, to1, mf1]], "bridge-retry"],
             {5, 1}]],
           $Failed]];
       Return[Null]];
@@ -49616,10 +50601,31 @@ iClaudeEvalViaRuntimeBridge[nb_NotebookObject, tag_String, task_String,
     
     (* \:30bb\:30c3\:30b7\:30e7\:30f3\:5225 runtimeId \:3092\:8a18\:9332 *)
     $iSessionRuntimeIds[tag] = runtimeId;
+    If[Length[$iRuntimeModelSpecs] > 200, $iRuntimeModelSpecs = Take[$iRuntimeModelSpecs, -100]];
+    $iRuntimeModelSpecs[runtimeId] = modelSpec;
     $ClaudeLastRuntimeId = runtimeId;
     
     Null (* \:5373\:5ea7\:306b return \[LongDash] Out[] \:30bb\:30eb\:975e\:8868\:793a *)
   ];
+
+(* 2026-12-17: 上の定義に合わない呼び出しの受け皿。所有者の FE で ChatCell が 3 回とも何も出さずに終わった
+   (freeze log: async-deferred-fewrite の後の async-end の戻り値がこの関数の名前 = 呼び出しが定義に合わずに残った。bridge-entry なし)。
+   同じ形の呼び出しは、別のカーネル・隠れた FE のカーネル (ChatCell と延期の両方)・所有者のカーネルの手の呼び出しのどれでも定義に合い、
+   その時どの引数が違ったかはまだ分かっていない。黙って終わらないように、引数の数と見出し、2 番目 (tag) と 4 番目以降の値を
+   freeze log に "bridge-nomatch" として書き、ノートブックに案内を出す。1 番目 (ノート) と 3 番目 (依頼文) の値は書かない
+   (引数がずれていれば rest に入ることはある。書く先は手元の freeze log だけ。値は 400 字で切る)。 *)
+iClaudeEvalViaRuntimeBridge[args___] :=
+  Module[{a = {args}},
+    iClaudeFreezeLog["bridge-nomatch",
+      "n=" <> ToString[Length[a]] <> " heads=" <> ToString[Head /@ a, InputForm] <>
+      " tag=" <> StringTake[ToString[If[Length[a] >= 2, a[[2]], None], InputForm], UpTo[120]] <>
+      " rest=" <> StringTake[ToString[Drop[a, UpTo[3]], InputForm], UpTo[400]]];
+    If[Length[a] >= 1 && Head[First[a]] === NotebookObject,
+      Quiet @ Check[NBAccess`NBWritePrintNotice[First[a], iL[
+        "\[WarningSign] ClaudeEval の処理を始められませんでした (内部の呼び出しの形が合いません)。調べるための記録 (bridge-nomatch) を freeze log に書きました。",
+        "\[WarningSign] ClaudeEval could not start its work (an internal call did not match). A bridge-nomatch record was written to the freeze log."],
+        RGBColor[0.7, 0.2, 0.]], Null]];
+    Null];
 
 (* \[HorizontalLine]\[HorizontalLine] ContinueEval \:306e runtime \:7248 \[HorizontalLine]\[HorizontalLine] *)
 iContinueEvalViaRuntimeBridge[nb_NotebookObject, tag_String,
@@ -50004,7 +51010,7 @@ iRuntimeAtRestMainLinkClearUI[nb_, runtimeId_String, deferCell_ : False] :=
           Null];
         Quiet @ Check[
           SessionSubmit[ScheduledTask[
-            Quiet @ Check[NBAccess`NBDeleteCellsByTag[nb, tg], Null], {0.3, 1}]],
+            iClaudeWhenFEFree[Quiet @ Check[NBAccess`NBDeleteCellsByTag[nb, tg], Null], "atrest-clear-ui"], {0.3, 1}]],
           Null],
         Quiet @ Check[NBAccess`NBDeleteCellsByTag[nb, tg], Null]]];
     Null];
@@ -50075,10 +51081,525 @@ ClaudeRuntimeRunPending[runtimeId_String] :=
         (* 続きのターンが無い (完了・失敗): 承認の後と同じく、表示をすぐ後のタスクで行う *)
         With[{res = result, nbObj = nb, tg = tag},
           SessionSubmit[ScheduledTask[
-            iRuntimeAfterApprove[nbObj, tg, runtimeId, res],
+            iClaudeWhenFEFree[iRuntimeAfterApprove[nbObj, tg, runtimeId, res], "after-run-pending"],
             {0.1, 1}]]];
         Null]];
 ClaudeRuntimeRunPending[___] := Missing["BadArguments"];
+
+(* ---- 索引の段 ("AccessLevel" -> 数) を選ぶだけの式は、段を選ぶボタンで決める (2026-12-14、アクセスレベル変更.nb) ----
+   LLM の応答に SourceVaultNotebookSearchView["AccessLevel" -> 0.98] があると、語 AccessLevel が AutoEval 禁止の型に
+   当たり、(1) 承認待ち「AccessEscalationRequired」、(2) 承認しても表示で ⛔ と未評価の Input セル、になっていた。
+   索引のどの段 (スキーマだけ / 中身も 0.98 / 中身も 1.0) を引くかは、止めるものではなく所有者が選ぶものなので、
+   段を選ぶボタンを出す。選ばないまま時間が過ぎたら、その LLM モデルのアクセスレベルで扱える段で自動的に続ける。
+   流れ:
+   (1) ValidateProposal: 禁止の語に当たった式が「段を選ぶだけ」(iALChoiceInfo) で、NBAccess の判定が Permit のとき、
+       判定を NeedsApproval / ReasonClass "AccessLevelChoice" にする → ClaudeRuntime の既存の承認待ちに入る
+       (ClaudeRuntime.wl には何も足さない。「メインの評価で実行する」待ちと同じ流儀)
+   (2) iRuntimeDisplayResult: 承認 UI の代わりに、案内と段のボタンを書き、時間切れのタスクを 1 本だけ予約する
+   (3) ボタン (Method -> "Queued" = メインの評価): 提案の式を選んだ段に書き換えて、その評価の中で実行する
+       (0.95 以上の読みは、読む時点でキーを尋ねる)。表示は承認の後と同じ道
+   (4) 時間切れ (タスク = 割り込みの評価): モデルのアクセスレベル以下の段に書き換えて実行し、続きのターンを始める。
+       ここではキーを尋ねない (11-28 の決定のまま。所有者のいない間に窓を出さない)
+   - 見分けは厳しく (どれかが外れたら今までどおり承認待ち): "AccessLevel" の出現がすべて、表の関数の直接の引数
+     "AccessLevel" -> 数 (0〜1 の数の原子) であること・名前が AccessLevel の記号が無いこと・禁止の型 1〜4 に当たらないこと・
+     コードの文字列の中の語の数が式の中の数と合うこと
+   - 承認の代わりにはしない: ExecuteProposal は ApprovalMode を "None" のままにする (NBAccess は元の判定 Permit で実行する)。
+     承認ヘッドを直に呼ぶ式 (SourceVaultNotebookSearch など) は NBAccess が NeedsApproval とするので、今までどおり承認 UI
+   - ツール呼び出し (mathematica_eval) の経路は変えない
+   - 戻す: ClaudeCode`$ClaudeAccessLevelChoice = False *)
+
+(* コードの文字列の中の "AccessLevel" -> 数。数のあとに桁・英字・精度の印が続くものは数えない (書き換えない) *)
+$iALChoiceRuleRE = RegularExpression[
+  "(\"AccessLevel\"\\s*->\\s*)(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?![\\w.`]|\\*\\^)"];
+
+iALChoiceHeadNames[] :=
+  With[{h = ClaudeCode`$ClaudeAccessLevelChoiceHeads},
+    If[ListQ[h], Select[h, StringQ], {}]];
+
+iALChoiceLevels[] :=
+  With[{l = ClaudeCode`$ClaudeAccessLevelChoiceLevels},
+    If[MatchQ[l, {((_Real | _Integer) -> _String) ..}],
+      Select[l, TrueQ[0 <= First[#] <= 1] &], {}]];
+
+(* コードに書く数の形: 0.5 / 0.98 / 1.0 *)
+iALChoiceLevelString[lvl_?NumericQ] :=
+  With[{x = N[lvl]},
+    If[x == Round[x], ToString[Round[x]] <> ".0", ToString[x, InputForm]]];
+iALChoiceLevelString[_] := "?";
+
+iALChoiceLabel[lvl_, levels_List] :=
+  With[{hit = SelectFirst[levels, TrueQ[First[#] == lvl] &, None]},
+    If[hit === None,
+      iL["アクセスレベル ", "access level "] <> iALChoiceLevelString[lvl],
+      Last[hit]]];
+
+(* "AccessLevel" の 1 つの出現 (位置 p) が、表の関数の直接の引数 "AccessLevel" -> 数 か。評価はしない *)
+iALChoiceSite[heldExpr_HoldComplete, p_List, heads_List] :=
+  Module[{rule, hd, name, lvl},
+    If[Length[p] < 3 || Last[p] =!= 1 || ! TrueQ[p[[-2]] >= 1], Return[None]];
+    rule = Extract[heldExpr, Most[p], HoldComplete];
+    If[! MatchQ[rule, HoldComplete[Rule["AccessLevel", _Real | _Integer]]],
+      Return[None]];
+    lvl = rule[[1, 2]];
+    If[! TrueQ[0 <= lvl <= 1], Return[None]];
+    hd = Extract[heldExpr, Append[Drop[p, -2], 0], HoldComplete];
+    name = Replace[hd,
+      {HoldComplete[s_Symbol] :> SymbolName[Unevaluated[s]], _ -> None}];
+    If[! StringQ[name] || ! MemberQ[heads, name], Return[None]];
+    <|"Position" -> Append[Most[p], 2], "Head" -> name, "Level" -> lvl|>];
+iALChoiceSite[___] := None;
+
+(* 式が「索引の段を選ぶだけ」か。そうなら <|"Sites", "Heads", "Requested"|>、違えば None *)
+iALChoiceInfo[heldExpr_HoldComplete, code_String] :=
+  Module[{heads = iALChoiceHeadNames[], symNames, pos, sites},
+    If[heads === {} || iALChoiceLevels[] === {}, Return[None]];
+    (* 禁止の型のうち、語 AccessLevel 以外 (保護する変数への代入・ClaudeAttach・SystemCredential など) に当たるものは対象外 *)
+    If[AnyTrue[
+         DeleteCases[$iAutoEvalProhibitedPatterns, $iAutoEvalAccessLevelPattern],
+         StringContainsQ[code, #] &],
+      Return[None]];
+    symNames = Quiet @ Check[
+      Cases[heldExpr, s_Symbol :> SymbolName[Unevaluated[s]],
+        {0, Infinity}, Heads -> True],
+      $Failed];
+    If[! ListQ[symNames] || MemberQ[symNames, "AccessLevel"], Return[None]];
+    pos = Position[heldExpr, "AccessLevel", {0, Infinity}, Heads -> True];
+    If[pos === {}, Return[None]];
+    sites = iALChoiceSite[heldExpr, #, heads] & /@ pos;
+    If[! AllTrue[sites, AssociationQ], Return[None]];
+    (* コードの文字列と式が合っていること (文字列を書き換えたとき、式と同じ場所が変わる) *)
+    If[StringCount[code, $iAutoEvalAccessLevelPattern] =!= Length[sites] ||
+       StringCount[code, $iALChoiceRuleRE] =!= Length[sites],
+      Return[None]];
+    <|"Sites" -> sites,
+      "Heads" -> DeleteDuplicates[Lookup[sites, "Head"]],
+      "Requested" -> Max[Lookup[sites, "Level"]]|>];
+iALChoiceInfo[___] := None;
+
+(* 時間切れのときに選ぶ段。LLM の提案がモデルのアクセスレベル以下ならそのまま、超えていれば、モデルのレベル以下で
+   いちばん上の段 (表に無ければモデルのレベルそのもの)。提案より上の段は選ばない。レベルが分からなければ 0 *)
+iALChoiceAutoLevel[requested_, modelLevel_, levels_List] :=
+  Module[{m = If[NumericQ[modelLevel], Clip[N[modelLevel], {0., 1.}], 0.], under},
+    If[NumericQ[requested] && requested <= m, Return[requested]];
+    under = Select[Keys[levels], TrueQ[# <= m] &];
+    If[under === {}, m, Max[under]]];
+
+(* Permit の判定 (か「メインの評価で実行する」待ち) を「段を選ぶ」待ちに変える。元の判定は "AccessLevelChoiceBase" に残す。
+   BlockingRisk / ExecutionPlacement の上書きは iRuntimeAtRestMainLinkValidation と同じ理由
+   (ClaudeApproveProposal の「FE を止めうる最終動作」の近道に入れない) *)
+iALChoiceValidation[base_Association, info_Association, modelLevel_] :=
+  Module[{levels = iALChoiceLevels[], req = info["Requested"], auto, offered},
+    auto = iALChoiceAutoLevel[req, modelLevel, levels];
+    (* ボタンに出す段: 表の段と、LLM の提案の段・自動で選ぶ段 (表に無ければ足す) *)
+    offered = SortBy[
+      DeleteDuplicatesBy[
+        Join[levels,
+          {req -> iALChoiceLabel[req, levels], auto -> iALChoiceLabel[auto, levels]}],
+        N[First[#]] &],
+      N[First[#]] &];
+    Join[base, <|
+      "Decision" -> "NeedsApproval",
+      "ReasonClass" -> "AccessLevelChoice",
+      "VisibleExplanation" ->
+        iL["索引の段 (\"AccessLevel\") を選ぶ式です。段を選ぶと実行します。",
+           "This expression selects an index tier (\"AccessLevel\"). It runs once a tier is chosen."],
+      "BlockingRisk" -> "None",
+      "ExecutionPlacement" -> "MainKernelOnly",
+      "AccessLevelChoice" -> Join[info, <|
+        "Auto" -> auto, "Levels" -> offered,
+        "ModelLevel" -> If[NumericQ[modelLevel], modelLevel, None]|>],
+      "AccessLevelChoiceBase" -> base|>]];
+
+iALChoiceValidationQ[vr_Association] :=
+  Lookup[vr, "ReasonClass", ""] === "AccessLevelChoice" &&
+  AssociationQ[Lookup[vr, "AccessLevelChoice", None]];
+iALChoiceValidationQ[___] := False;
+
+(* ValidateProposal から: 禁止の語に当たった提案を「段を選ぶ」待ちにできるなら、その判定。できなければ None
+   (None のとき呼び出し側は今までどおり AccessEscalationRequired にする) *)
+iALChoiceTryValidation[proposal_, heldExpr_, code_, accessSpec_, nb_, typoRepair_] :=
+  Module[{info, vr, base},
+    If[! TrueQ[ClaudeCode`$ClaudeAccessLevelChoice], Return[None]];
+    (* "TextResponse" のある提案 = LLM の応答のコードブロック。ボタンを書くノートブックが要る *)
+    If[! (AssociationQ[proposal] && KeyExistsQ[proposal, "TextResponse"]) ||
+       Head[nb] =!= NotebookObject || ! MatchQ[heldExpr, _HoldComplete] ||
+       ! StringQ[code] || typoRepair =!= "",
+      Return[None]];
+    info = iALChoiceInfo[heldExpr, code];
+    If[! AssociationQ[info], Return[None]];
+    vr = Quiet @ Check[NBAccess`NBValidateHeldExpr[heldExpr, accessSpec], $Failed];
+    (* Deny・承認ヘッド・知らない頭などは、今までどおりの道 *)
+    If[! AssociationQ[vr] || Lookup[vr, "Decision", "Deny"] =!= "Permit",
+      Return[None]];
+    base = Append[vr, "RouteAdvice" -> Quiet @ Check[
+      NBAccess`NBRouteDecision[accessSpec], None]];
+    If[TrueQ[Quiet @ Check[
+         iRuntimeAtRestMainLinkWantedQ[proposal, heldExpr, nb], False]],
+      base = iRuntimeAtRestMainLinkValidation[base]];
+    iALChoiceValidation[base, info,
+      If[AssociationQ[accessSpec], Lookup[accessSpec, "AccessLevel", None], None]]];
+iALChoiceTryValidation[___] := None;
+
+(* runtime が「段を選ぶ」待ちか *)
+iALChoicePendingQ[st_Association] :=
+  Lookup[st, "Status", ""] === "AwaitingApproval" &&
+  With[{pend = Lookup[st, "PendingApproval", <||>]},
+    AssociationQ[pend] &&
+    Lookup[pend, "Kind", None] =!= "TimeoutExtension" &&
+    ! TrueQ[Lookup[pend, "DenyOverride", False]] &&
+    iALChoiceValidationQ[Lookup[pend, "ValidationResult", <||>]]];
+iALChoicePendingQ[___] := False;
+
+(* コードの文字列の "AccessLevel" -> 数 を、選んだ段に書き換える。応答文はコードブロックの中だけ *)
+iALChoiceRewriteCode[code_String, lvl_] :=
+  With[{s = iALChoiceLevelString[lvl]},
+    StringReplace[code, $iALChoiceRuleRE :> "$1" <> s]];
+iALChoiceRewriteText[text_String, lvl_] :=
+  StringReplace[text,
+    blk : RegularExpression["```[\\s\\S]*?```"] :> iALChoiceRewriteCode[blk, lvl]];
+
+(* 提案 (HeldExpr・RawCode・TextResponse) を、選んだ段に書き換える。式は位置で書き換える (評価しない) *)
+iALChoiceRewriteProposal[proposal_Association, info_Association, lvl_?NumericQ] :=
+  Module[{held = Lookup[proposal, "HeldExpr", None],
+          sites = Lookup[info, "Sites", {}], p = proposal, x = N[lvl]},
+    If[! MatchQ[held, _HoldComplete] || ! MatchQ[sites, {__Association}],
+      Return[$Failed]];
+    If[AllTrue[sites, TrueQ[Lookup[#, "Level", None] == x] &], Return[proposal]];
+    p["HeldExpr"] = ReplacePart[held, (Lookup[#, "Position"] -> x) & /@ sites];
+    If[StringQ[Lookup[proposal, "RawCode", None]],
+      p["RawCode"] = iALChoiceRewriteCode[proposal["RawCode"], x]];
+    If[StringQ[Lookup[proposal, "TextResponse", None]],
+      p["TextResponse"] = iALChoiceRewriteText[proposal["TextResponse"], x]];
+    p];
+iALChoiceRewriteProposal[___] := $Failed;
+
+(* runtime の待っている提案を、選んだ段に書き換える。by は "Owner" (ボタン) か "Timeout" (時間切れ)。
+   toBase -> True のときは、判定を元の「メインの評価で実行する」待ちに戻す (時間切れのあと、その流れに任せるとき)。
+   表示は LastProposal の応答文からコードブロックを取り、実行済みかどうかを RawCode で突き合わせるので、そちらも書き換える *)
+iALChoiceApplyLevel[rid_String, lvl_, by_String, toBase_ : False] :=
+  Module[{rt, pend, vr, info, prop, newProp, last, mark},
+    rt = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[rid], None];
+    If[! AssociationQ[rt] || ! iALChoicePendingQ[rt], Return[False]];
+    pend = rt["PendingApproval"];
+    vr = pend["ValidationResult"];
+    info = vr["AccessLevelChoice"];
+    prop = Lookup[pend, "Proposal", None];
+    If[! AssociationQ[prop] || ! NumericQ[lvl], Return[False]];
+    newProp = iALChoiceRewriteProposal[prop, info, lvl];
+    If[! AssociationQ[newProp], Return[False]];
+    mark = <|"AccessLevelChosen" -> N[lvl], "AccessLevelChosenBy" -> by|>;
+    pend["Proposal"] = newProp;
+    pend["ValidationResult"] = If[TrueQ[toBase],
+      Join[Lookup[vr, "AccessLevelChoiceBase", <||>],
+        <|"AccessLevelChoice" -> info|>, mark],
+      Join[vr, mark]];
+    rt["PendingApproval"] = pend;
+    last = Lookup[rt, "LastProposal", None];
+    If[AssociationQ[last] &&
+       Lookup[last, "RawCode", None] === Lookup[prop, "RawCode", Missing["NoCode"]],
+      rt["LastProposal"] = Join[last,
+        KeyTake[newProp, {"HeldExpr", "RawCode", "TextResponse"}]]];
+    ClaudeRuntime`Private`$iClaudeRuntimes[rid] = rt;
+    True];
+iALChoiceApplyLevel[___] := False;
+
+(* 実行した段が LLM の提案と違うとき、実行結果に付ける印 (RedactResult が LLM 向けの注記を足す)。同じなら None *)
+iALChoiceExecNote[vr_Association] :=
+  Module[{info = Lookup[vr, "AccessLevelChoice", None],
+          chosen = Lookup[vr, "AccessLevelChosen", None], req},
+    If[! AssociationQ[info] || ! NumericQ[chosen], Return[None]];
+    req = Lookup[info, "Requested", None];
+    If[! NumericQ[req] || TrueQ[req == chosen], Return[None]];
+    <|"Requested" -> req, "Chosen" -> chosen,
+      "By" -> Lookup[vr, "AccessLevelChosenBy", "Owner"],
+      "Label" -> iALChoiceLabel[chosen, Lookup[info, "Levels", {}]]|>];
+iALChoiceExecNote[___] := None;
+
+(* LLM 向けの注記。段を上げて出し直す繰り返し (そのたびに選択を待つ) を防ぐ *)
+iALChoiceLLMNote[n_Association] :=
+  "[AccessLevelChoice] この式の索引の段は、" <>
+  If[Lookup[n, "By", ""] === "Timeout",
+    "所有者が時間内に選ばなかったので、このモデルで扱える段 ",
+    "所有者が選んだ段 "] <>
+  "\"AccessLevel\" -> " <> iALChoiceLevelString[Lookup[n, "Chosen", None]] <>
+  " (" <> ToString[Lookup[n, "Label", ""]] <> ") に書き換えて実行しました (提案は " <>
+  iALChoiceLevelString[Lookup[n, "Requested", None]] <> ")。" <>
+  "下の結果は、その段のものです。同じ式を別の \"AccessLevel\" で出し直さないでください。" <>
+  "この結果で作業を続け、もっと上の段が要るときは、所有者に「段を選ぶボタンで上の段を選んでください」と伝えてください。";
+iALChoiceLLMNote[_] := "";
+
+iALChoiceAnnotateRedacted[red_Association, n_Association] :=
+  Join[red, <|
+    "RedactedResult" -> iALChoiceLLMNote[n] <> "\n\n" <>
+      ToString[Lookup[red, "RedactedResult", ""]],
+    "Summary" -> "\|01F50E 索引の段: " <> ToString[Lookup[n, "Label", ""]] <>
+      If[Lookup[n, "By", ""] === "Timeout", " (時間切れで自動選択)", ""] <> "。 " <>
+      ToString[Lookup[red, "Summary", ""]],
+    "AccessLevelChoice" -> KeyTake[n, {"Requested", "Chosen", "By"}]|>];
+iALChoiceAnnotateRedacted[red_, _] := red;
+
+(* 待っている選択 (runtimeId -> 期限・タスクなど)。決めるのは 1 回だけ: ボタン (メインの評価) と時間切れのタスク
+   (割り込みの評価) のうち、先にここから取り出した方が決める *)
+If[! AssociationQ[$iALChoicePending], $iALChoicePending = <||>];
+
+iALChoiceClaim[rid_String] :=
+  PreemptProtect[
+    With[{e = Lookup[$iALChoicePending, rid, None]},
+      If[AssociationQ[e],
+        $iALChoicePending = KeyDrop[$iALChoicePending, rid]];
+      e]];
+
+iALChoiceDropTask[entry_] :=
+  If[AssociationQ[entry] && Head[Lookup[entry, "Task", None]] === TaskObject,
+    Quiet @ Check[TaskRemove[entry["Task"]], Null]];
+
+(* 選択の UI (タグ claudecode-approval-<rid> のセル) を 1 行の案内に替える。案内は UI の直後に書いてから UI を消す
+   (結果の表示は、アンカーに移れないとき、このタグのセルの直後に書く: iRuntimeMoveToWritePoint)。
+   keepTag -> False の案内にはタグを付けない (あとで「メインの評価で実行する」の UI がこのタグのセルを消すとき) *)
+iALChoiceCloseUI[nb_, rid_String, jobId_, text_String, color_, keepTag_ : True] :=
+  If[Head[nb] === NotebookObject,
+    Module[{tg = "claudecode-approval-" <> rid, cells},
+      cells = Replace[Quiet[Cells[nb, CellTags -> tg]], Except[_List] -> {}];
+      If[cells =!= {},
+        Quiet[SelectionMove[Last[cells], After, Cell, AutoScroll -> False]],
+        If[! (StringQ[jobId] && jobId =!= "" &&
+              TrueQ[Quiet @ Check[NBAccess`NBJobMoveToAnchor[jobId], False]]),
+          Quiet[SelectionMove[nb, After, Notebook, AutoScroll -> False]]]];
+      Quiet @ Check[
+        NBAccess`NBWriteCell[nb, Cell[text, "Text",
+          FontColor -> color, FontSize -> 11,
+          CellTags -> If[TrueQ[keepTag],
+            {"claudecode-notice", tg}, {"claudecode-notice"}]]],
+        Null];
+      Quiet @ Check[Scan[NotebookDelete, cells], Null]];
+    Null];
+iALChoiceCloseUI[___] := Null;
+
+(* 既に決まっている選択のボタンが押されたとき (時間切れで自動選択した・ほかの UI で進めた) *)
+iALChoiceLateNotice[nb_, rid_String] :=
+  Module[{st, status},
+    st = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[rid], None];
+    status = If[AssociationQ[st], ToString[Lookup[st, "Status", "?"]], "?"];
+    If[Head[nb] === NotebookObject,
+      Quiet @ Check[
+        NBAccess`NBWritePrintNotice[nb,
+          iL["\:2139\:fe0f この選択は既に処理済みです (runtime の状態: " <> status <>
+               ")。時間切れで自動選択したか、ほかの画面で進めています。結果はこのノートブックに表示されます。",
+             "\:2139\:fe0f This choice was already handled (runtime status: " <> status <>
+               "). It timed out and a tier was selected automatically, or it was decided elsewhere."],
+          GrayLevel[0.4]],
+        Null]];
+    Null];
+
+(* 案内と段のボタンを書き、時間切れのタスクを予約する (iRuntimeDisplayResult の承認待ちの節から呼ぶ)。
+   位置は承認 UI と同じ (ジョブのアンカーの直後、無ければノートブックの末尾)。提案の式そのものはここには書かない
+   (結果の表示が、通常の実行と同じ形で式 → 出力 → 回答を書く)。書き直しのとき、期限は最初のまま *)
+iALChoiceWriteUI[nb_NotebookObject, runtimeId_String, jobId_, tag_] :=
+  Module[{st, info, approvalTag = "claudecode-approval-" <> runtimeId,
+          levels, auto, req, model, heads, timeout, entry, deadline, ui, text},
+    st = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[runtimeId], None];
+    If[! iALChoicePendingQ[st], Return[Null]];
+    info = st["PendingApproval"]["ValidationResult"]["AccessLevelChoice"];
+    levels = Lookup[info, "Levels", {}];
+    auto = Lookup[info, "Auto", None];
+    req = Lookup[info, "Requested", None];
+    model = Lookup[info, "ModelLevel", None];
+    heads = Lookup[info, "Heads", {}];
+    timeout = ClaudeCode`$ClaudeAccessLevelChoiceTimeoutSeconds;
+    timeout = If[MatchQ[timeout, _Real | _Integer | _Rational] && timeout > 0,
+      N[timeout], None];
+    (* もう待っていない runtime の記録を捨てる (タスクは、記録が無ければ何もしない) *)
+    $iALChoicePending = KeySelect[$iALChoicePending,
+      iALChoicePendingQ[
+        Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[#], None]] &];
+    entry = Lookup[$iALChoicePending, runtimeId, None];
+    If[AssociationQ[entry],
+      deadline = Lookup[entry, "Deadline", None],
+      deadline = If[timeout === None, None, AbsoluteTime[] + timeout];
+      entry = <|"Deadline" -> deadline, "Notebook" -> nb, "Tag" -> tag,
+        "JobId" -> jobId, "Task" -> None|>;
+      If[deadline =!= None,
+        entry["Task"] = Quiet @ Check[
+          With[{rid = runtimeId},
+            SessionSubmit[ScheduledTask[iClaudeWhenFEFree[iALChoiceTimeoutFire[rid], "alchoice-timeout"], {timeout, 1}]]],
+          None]];
+      $iALChoicePending[runtimeId] = entry];
+    Quiet @ NBAccess`NBDeleteCellsByTag[nb, approvalTag];
+    If[StringQ[jobId] && jobId =!= "",
+      If[! TrueQ[NBAccess`NBJobMoveToAnchor[jobId]],
+        Quiet[SelectionMove[nb, After, Notebook, AutoScroll -> False]]];
+      $iJobActiveNb = nb,
+      Quiet[SelectionMove[nb, After, Notebook, AutoScroll -> False]]];
+    text = With[{dl = If[deadline === None, "",
+        DateString[deadline, {"Hour24", ":", "Minute", ":", "Second"}]]},
+      iL[
+        "\|01F50E 索引の段を選んでください (" <> StringRiffle[heads, "、"] <>
+          " の \"AccessLevel\")。LLM の提案は " <> iALChoiceLevelString[req] <> " = " <>
+          iALChoiceLabel[req, levels] <> " です。" <>
+          If[deadline === None,
+            "選ぶまで待ちます。",
+            dl <> " までに選ばなければ、" <>
+              If[TrueQ[auto == req],
+                "LLM の提案の段のまま、",
+                "このモデル (アクセスレベル " <> iALChoiceLevelString[model] <>
+                  ") で扱える段「" <> iALChoiceLabel[auto, levels] <> "」に切り替えて、"] <>
+              "自動で続けます。"] <>
+          " 0.95 以上の段は、読む時点でセキュリティキーを尋ねます。",
+        "\|01F50E Choose the index tier (\"AccessLevel\" of " <> StringRiffle[heads, ", "] <>
+          "). The model proposed " <> iALChoiceLevelString[req] <> " = " <>
+          iALChoiceLabel[req, levels] <> ". " <>
+          If[deadline === None,
+            "Waiting for your choice.",
+            "If nothing is chosen by " <> dl <> ", it continues by itself with " <>
+              If[TrueQ[auto == req],
+                "the proposed tier.",
+                "the tier this model (access level " <> iALChoiceLevelString[model] <>
+                  ") may use: " <> iALChoiceLabel[auto, levels] <> "."]] <>
+          " Tiers of 0.95 and above ask for the security key when they read."]];
+    NBAccess`NBWriteCell[nb, Cell[text, "Text",
+      FontColor -> RGBColor[0.2, 0.4, 0.6],
+      FontSize -> 11,
+      CellTags -> {"claudecode-notice", approvalTag}]];
+    ui = With[{rid = runtimeId, nbObj = nb, tg = tag, jd = jobId},
+      DynamicModule[{decided = False},
+        Row[Join[
+          Function[lv,
+            With[{lvv = First[lv], lab = Last[lv]},
+              Button[
+                Column[{
+                  Style[lab, Bold, 9],
+                  Style["\"AccessLevel\" -> " <> iALChoiceLevelString[lvv] <>
+                      If[TrueQ[lvv == req], iL[" (LLM の提案)", " (proposed)"], ""] <>
+                      If[deadline =!= None && TrueQ[lvv == auto],
+                        iL[" (時間切れのとき)", " (on timeout)"], ""],
+                    8, FontColor -> GrayLevel[0.4]]},
+                  Alignment -> Center, Spacings -> 0.1],
+                If[! decided,
+                  decided = True;
+                  iALChoiceButtonDecide[nbObj, tg, rid, lvv]],
+                Enabled -> Dynamic[! decided, SynchronousUpdating -> False],
+                ImageSize -> {Automatic, 38},
+                Method -> "Queued"]]] /@ levels,
+          {Button[
+            iL["中止", "Cancel"],
+            If[! decided,
+              decided = True;
+              iALChoiceButtonCancel[nbObj, rid, jd]],
+            Enabled -> Dynamic[! decided, SynchronousUpdating -> False],
+            ImageSize -> {80, 38},
+            Method -> "Queued"]}],
+          Spacer[8]]]];
+    NBAccess`NBWriteCell[nb, Cell[
+      BoxData[ToBoxes[ui]],
+      "Output",
+      CellMargins -> {{66, 0}, {4, 4}},
+      Editable -> False,
+      CellTags -> {approvalTag}]];
+    iClaudeFreezeLog["alchoice-ui",
+      runtimeId <> " req=" <> iALChoiceLevelString[req] <>
+      " auto=" <> iALChoiceLevelString[auto] <>
+      " timeout=" <> ToString[timeout]];
+    If[StringQ[jobId] && jobId =!= "",
+      NBAccess`NBJobResetSlotWritten[jobId, 1];
+      $iJobActiveNb = None];
+    Quiet[CurrentValue[nb, WindowStatusArea] =
+      iL["ClaudeRuntime: 索引の段の選択待ち...",
+         "ClaudeRuntime: Waiting for the index tier..."]];
+    Null];
+iALChoiceWriteUI[___] := Null;
+
+(* 段のボタンの本体 (Method -> "Queued" = メインの評価)。提案を選んだ段に書き換え、この評価の中で実行する *)
+iALChoiceButtonDecide[nb_, tag_, rid_String, lvl_] :=
+  Module[{entry = iALChoiceClaim[rid], st, levels, jobId},
+    iALChoiceDropTask[entry];
+    st = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[rid], None];
+    If[! iALChoicePendingQ[st],
+      iALChoiceLateNotice[nb, rid]; Return[Null]];
+    levels = Lookup[st["PendingApproval"]["ValidationResult"]["AccessLevelChoice"],
+      "Levels", {}];
+    jobId = Lookup[Lookup[st, "Metadata", <||>], "JobId", ""];
+    If[! TrueQ[iALChoiceApplyLevel[rid, lvl, "Owner"]],
+      iALChoiceLateNotice[nb, rid]; Return[Null]];
+    iClaudeFreezeLog["alchoice-owner", rid <> " " <> iALChoiceLevelString[lvl]];
+    iALChoiceCloseUI[nb, rid, jobId,
+      iL["\:2705 索引の段「" <> iALChoiceLabel[lvl, levels] <> "」(\"AccessLevel\" -> " <>
+           iALChoiceLevelString[lvl] <> ") を選びました。",
+         "\:2705 Index tier \"AccessLevel\" -> " <> iALChoiceLevelString[lvl] <>
+           " chosen."],
+      RGBColor[0.2, 0.4, 0.6]];
+    If[Head[nb] === NotebookObject,
+      Quiet[CurrentValue[nb, WindowStatusArea] =
+        iL["ClaudeRuntime: 実行中...", "ClaudeRuntime: Executing..."]]];
+    iRuntimeApproveAndDisplay[nb, tag, rid,
+      Function[ClaudeRuntime`ClaudeApproveProposal[rid]]];
+    Null];
+iALChoiceButtonDecide[___] := Null;
+
+(* [中止] のボタンの本体。承認 UI の [中止] と同じ扱い *)
+iALChoiceButtonCancel[nb_, rid_String, jobId_] :=
+  Module[{entry = iALChoiceClaim[rid], st},
+    iALChoiceDropTask[entry];
+    st = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[rid], None];
+    If[! iALChoicePendingQ[st],
+      iALChoiceLateNotice[nb, rid]; Return[Null]];
+    Quiet @ ClaudeRuntime`ClaudeDenyProposal[rid];
+    iClaudeFreezeLog["alchoice-cancel", rid];
+    iALChoiceCloseUI[nb, rid, jobId,
+      iL["\:26d4 索引の段を選ばずに、式の実行を中止しました。",
+         "\:26d4 The expression was cancelled without choosing an index tier."],
+      RGBColor[0.8, 0.5, 0]];
+    If[StringQ[jobId] && jobId =!= "",
+      $iJobActiveNb = None;
+      Quiet @ Check[NBAccess`NBEndJob[jobId], Null]];
+    If[Head[nb] === NotebookObject,
+      Quiet[CurrentValue[nb, WindowStatusArea] = ""]];
+    Null];
+iALChoiceButtonCancel[___] := Null;
+
+(* 時間切れ (タスク = 割り込みの評価)。まだ待っていれば、モデルが扱える段に書き換えて実行し、流れを続ける。
+   暗号化したデータを読みそうな式 (元の判定が「メインの評価で実行する」待ち) は、その待ちに戻して既存の流れに任せる。
+   ここではキーを尋ねない *)
+iALChoiceTimeoutFire[rid_String] :=
+  Module[{entry, st, vr, info, base, auto, levels, model, nb, tag, jobId, toMain, result},
+    entry = iALChoiceClaim[rid];
+    If[! AssociationQ[entry], Return[Null]];
+    st = Quiet @ Check[ClaudeRuntime`Private`$iClaudeRuntimes[rid], None];
+    (* ほかの道 (ノートブック外の UI の承認・中止、runtime の取り消し) で進んでいたら何もしない *)
+    If[! iALChoicePendingQ[st], Return[Null]];
+    vr = st["PendingApproval"]["ValidationResult"];
+    info = vr["AccessLevelChoice"];
+    base = Lookup[vr, "AccessLevelChoiceBase", <||>];
+    auto = Lookup[info, "Auto", None];
+    levels = Lookup[info, "Levels", {}];
+    model = Lookup[info, "ModelLevel", None];
+    {nb, tag, jobId} = Lookup[entry, {"Notebook", "Tag", "JobId"}, None];
+    toMain = iRuntimeAtRestMainLinkValidationQ[base] &&
+      TrueQ[ClaudeCode`$ClaudeRuntimeAtRestOnMainLink] &&
+      Head[nb] === NotebookObject;
+    If[! TrueQ[iALChoiceApplyLevel[rid, auto, "Timeout", toMain]],
+      Return[Null]];
+    iClaudeFreezeLog["alchoice-timeout",
+      rid <> " " <> iALChoiceLevelString[auto] <> If[toMain, " mainlink", ""]];
+    iALChoiceCloseUI[nb, rid, jobId,
+      iL["\:23f1 時間内に選択が無かったので、" <>
+           If[TrueQ[auto == Lookup[info, "Requested", None]],
+             "LLM の提案の段",
+             "このモデル (アクセスレベル " <> iALChoiceLevelString[model] <> ") で扱える段"] <>
+           "「" <> iALChoiceLabel[auto, levels] <> "」(\"AccessLevel\" -> " <>
+           iALChoiceLevelString[auto] <> ") で自動的に続けました。上の段で引くときは、この式の Input セルの数を変えて Shift+Enter で評価してください。",
+         "\:23f1 No tier was chosen in time; continued with \"AccessLevel\" -> " <>
+           iALChoiceLevelString[auto] <> "."],
+      GrayLevel[0.35], ! toMain];
+    If[toMain,
+      iRuntimeAtRestMainLinkWriteUI[nb, rid, jobId];
+      Return[Null]];
+    If[Head[nb] === NotebookObject,
+      iSafeSetWindowStatus[nb,
+        iL["ClaudeRuntime: 実行中...", "ClaudeRuntime: Executing..."]]];
+    result = Quiet @ ClaudeRuntime`ClaudeApproveProposal[rid];
+    iRuntimeAfterApprove[nb, tag, rid, result];
+    Null];
+iALChoiceTimeoutFire[___] := Null;
 
 (* 時間制限: 尋ねられる評価では、解錠の操作を待つ時間を足す (Infinity はそのまま) *)
 iRuntimeAtRestTimeout[timeout_, canAsk_] :=
@@ -50146,11 +51667,11 @@ iRuntimeApproveAndDisplay[nbObj_, tg_, rid_String, approve_] :=
         iRuntimeApproveAborted[nbObj, rid],
         With[{res = result},
           SessionSubmit[ScheduledTask[
-            iRuntimeAfterApprove[nbObj, tg, rid, res],
+            iClaudeWhenFEFree[iRuntimeAfterApprove[nbObj, tg, rid, res], "after-approve"],
             {0.1, 1}]]]];
       Null],
     (SessionSubmit[ScheduledTask[
-      iRuntimeAfterApprove[nbObj, tg, rid, Quiet @ approve[]],
+      iClaudeWhenFEFree[iRuntimeAfterApprove[nbObj, tg, rid, Quiet @ approve[]], "approve"],
       {0.3, 1}]];
      Null)];
 
@@ -50320,6 +51841,31 @@ iRuntimeUndefinedCallInfo[held_HoldComplete, result_] :=
       With[{u = Quiet[iRuntimeUnloadedPackageCallInfo[held]]},
         If[AssociationQ[u], u, None]]]];
 iRuntimeUndefinedCallInfo[___] := None;
+
+(* 2026-12-14 (成績tmp.nb): 提案コードの結果を LLM に見せたほうがよいか (adapter の ShouldContinue が使う)。
+   LLM は式と一緒に [DONE] を書くことがある (その式で依頼が済むと見込んでいる)。[DONE] 付きの式の
+   あとは結果を確かめるターンを 1 回はさんで終えるが、その確かめのターンがまた [DONE] 付きの式を出し、
+   それが <|"Status" -> "Failed", "Reason" -> "AmbiguousSelector", ...|> や Missing["NotImported", ...] を
+   返したのにそこで終えると、所有者には失敗の値だけが残る。そういう結果はもう 1 回 LLM に見せる。
+   見るのは式の頭と、連想の "Status" / "Success" だけ (中身は読まない・どこにも出さない)。
+   保存時の暗号化で読み出しを断った実行 (AtRestRefused) と、所有者が解錠を取り消した実行
+   (AtRestDeclined) も含める: どちらも RedactResult が LLM 向けの注記を足すので、次のターンが要る。 *)
+iRuntimeRawLooksFailedQ[raw_] := TrueQ @ Quiet @ Which[
+  MatchQ[raw, $Failed | $Aborted | $TimedOut | $Canceled | _Failure | _Missing | {} | <||>], True,
+  AssociationQ[raw],
+    Lookup[raw, "Success", None] === False ||
+    With[{st = Lookup[raw, "Status", None]},
+      StringQ[st] && StringMatchQ[st,
+        "Failed" | "Failure" | "Error" | "Denied" | "Refused" | "NotFound" | "Declined",
+        IgnoreCase -> True]],
+  True, False];
+
+iRuntimeResultNeedsLookQ[execResult_Association] :=
+  AssociationQ[Lookup[execResult, "AtRestRefused", None]] ||
+  AssociationQ[Lookup[execResult, "AtRestDeclined", None]] ||
+  (KeyExistsQ[execResult, "RawResult"] &&
+    iRuntimeRawLooksFailedQ[Lookup[execResult, "RawResult", None]]);
+iRuntimeResultNeedsLookQ[_] := False;
 
 iRuntimeUndefinedHeadCallInfo[held_HoldComplete, result_] :=
   Module[{h, name, full, cands},
@@ -50717,6 +52263,13 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
         If[TrueQ[ClaudeCode`$ClaudeRuntimeAtRestOnMainLink] &&
            iRuntimeAtRestMainLinkPendingQ[st],
           iRuntimeAtRestMainLinkWriteUI[nb, runtimeId, jobId];
+          Return[]];
+        (* 2026-12-14 (アクセスレベル変更.nb): 「段を選ぶ」待ち (索引の段 "AccessLevel" を選ぶだけの式) は、承認 UI ではなく、
+           案内と段のボタンを書く。ボタンの本体 (メインの評価) が、選んだ段に式を書き換えて実行する。
+           時間内に選ばなければ、モデルが扱える段で自動的に続ける (iALChoiceWriteUI / iALChoiceTimeoutFire)。
+           スイッチを切った後に残っていた待ちは、下の通常の承認 UI で扱う。 *)
+        If[TrueQ[ClaudeCode`$ClaudeAccessLevelChoice] && iALChoicePendingQ[st],
+          iALChoiceWriteUI[nb, runtimeId, jobId, tag];
           Return[]];
         (* Phase 30 (2026-05-13): \:8a72\:5f53 runtime \:5c02\:7528\:30bf\:30b0\:3002
            \:518d AwaitingApproval \:6642\:306b\:53e4\:3044\:30bb\:30eb\:3092\:524a\:9664\:3057\:3066\:4ed8\:3051\:76f4\:3059\:3002 *)
@@ -51349,8 +52902,15 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
        \:3044\:305a\:308c\:304b\:306e\:30d6\:30ed\:30c3\:30af\:306b\:7981\:6b62\:64cd\:4f5c\:304c\:542b\:307e\:308c\:308b\:5834\:5408\:3001
        \:5168\:30d6\:30ed\:30c3\:30af\:306e\:81ea\:52d5\:5b9f\:884c\:3092\:6291\:5236\:3059\:308b\:3002 *)
     effectiveAE = ae;
+    (* 2026-12-14 (アクセスレベル変更.nb): runtime が既に実行したブロック (承認の後・段の選択の後) は、ここでは数えない。
+       従来は実行済みでも「自動実行をブロックしました。Shift+Enter で手動実行してください」と書き、実行したことが
+       分からなかった。実行済みのブロックは、下の二重実行のガードが自動評価を止めて、結果を runtime の出力として書く。
+       まだ実行していない禁止の語のブロックは、今までどおりここで止める *)
     If[TrueQ[effectiveAE] && Length[blocks] > 0 &&
-       AnyTrue[blocks, iIsAutoEvalProhibited],
+       With[{execd = iRuntimeExecutedCodes[st]},
+         AnyTrue[blocks,
+           iIsAutoEvalProhibited[#] &&
+             ! iRuntimeCodeAlreadyExecutedQ[execd, #] &]],
       effectiveAE = False;
       AppendTo[queue, Function[
         NBAccess`NBWritePrintNotice[nb,
@@ -51552,11 +53112,11 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
       With[{nb2m = nb, bc2 = beforeCells, rid2 = runtimeId},
         Quiet @ Check[
           SessionSubmit[ScheduledTask[
-            Quiet @ Check[iAutoMarkCellsAddedSince[nb2m, bc2], Null];
+            iClaudeWhenFEFree[Quiet @ Check[iAutoMarkCellsAddedSince[nb2m, bc2], Null];
             (* \:307e\:3060\:627f\:8a8d\:5f85\:3061\:306a\:3089\:9589\:3058\:306a\:3044\:3002\:627f\:8a8d\:5f8c\:306b\:3053\:306e\:95a2\:6570\:304c\:518d\:5165\:3057\:3001
                \:305d\:306e\:56de\:306e\:9045\:5ef6\:30bf\:30b9\:30af\:304c\:6539\:3081\:3066\:9589\:3058\:308b\:3002 *)
             If[! iRuntimeAwaitingApprovalQ[rid2],
-              Quiet @ Check[iCloseConfidentialWriteGate[nb2m], Null]],
+              Quiet @ Check[iCloseConfidentialWriteGate[nb2m], Null]], "late-automark"],
             {2.0, 1}]],
           Null]]];
     (* autoMark \:3067\:306a\:3044 (= \:975e\:6a5f\:5bc6) \:30bf\:30fc\:30f3\:306f\:5373\:6642\:306b\:9589\:3058\:308b *)
@@ -51583,7 +53143,7 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
            "ClaudeRuntime: Done (" <> ToString[elapsedSec] <> "s)"]];
       (* 2\:79d2\:5f8c\:306b\:30af\:30ea\:30a2 *)
       RunScheduledTask[
-        Quiet[CurrentValue[nb, WindowStatusArea] = ""],
+        iClaudeWhenFEFree[Quiet[CurrentValue[nb, WindowStatusArea] = ""], "status-clear"],
         {2}]];
   ];
 
@@ -53446,8 +55006,17 @@ Options[ClaudeCodexSandboxedExec] = {
   "Model" -> Automatic, "Workspace" -> Automatic, "ReadOnlyRoots" -> {},
   "TimeConstraint" -> 900, "Notebook" -> Automatic};
 ClaudeCodexSandboxedExec[prompt_String, opts : OptionsPattern[]] :=
+  iCodexAuthScope[iCodexSandboxedExecCore[prompt, opts], False &];
+Options[iCodexSandboxedExecCore] = Options[ClaudeCodexSandboxedExec];
+iCodexSandboxedExecCore[prompt_String, opts : OptionsPattern[]] :=
   Module[{model, ws, ownWs, base, runId, home, spec, cfgPath, answerFile,
-          cmd, res, ans, tl},
+          cmd, res, ans, tl, trainRoute},
+    (* 2026-12-20: 学習を許さない設定で API キー経路が使えなければ起動しない *)
+    trainRoute = iTrainingRoute["chatgptcodex", OptionValue["Notebook"]];
+    If[! MemberQ[{"Default", "APIKey"}, trainRoute],
+      iCodexRecordOutcome["refused", "TrainingNotAllowed", <|"Via" -> "sandboxedexec"|>];
+      Return @ Failure["TrainingNotAllowed", <|
+        "MessageTemplate" -> iTrainingBlockedMessage[trainRoute, "chatgptcodex"]|>]];
     If[! TrueQ[ClaudeCodexSandboxGate["Notebook" -> OptionValue["Notebook"]]],
       iCodexRecordOutcome["refused", "SandboxNotVerified", <|"Via" -> "sandboxedexec"|>];
       Return @ Failure["SandboxNotVerified", <|
@@ -53467,7 +55036,8 @@ ClaudeCodexSandboxedExec[prompt_String, opts : OptionsPattern[]] :=
     spec = Join[iBuildCodexPermissionSpec[
         Select[Flatten[{OptionValue["ReadOnlyRoots"]}], StringQ[#] && DirectoryQ[#] &]],
       <|"Model" -> None|>];
-    cfgPath = iWriteCodexConfig[home, iCodexPermissionConfigText[spec]];
+    cfgPath = Block[{$iCodexTrainingRoute = trainRoute},
+      iWriteCodexConfig[home, iCodexPermissionConfigText[spec]]];
     If[! DirectoryQ[ws] || ! StringQ[cfgPath],
       Quiet @ DeleteDirectory[home, DeleteContents -> True];
       If[ownWs, Quiet @ DeleteDirectory[ws, DeleteContents -> True]];
@@ -53482,8 +55052,14 @@ ClaudeCodexSandboxedExec[prompt_String, opts : OptionsPattern[]] :=
     res = TimeConstrained[
       Quiet @ Check[
         RunProcess[cmd, All, StringToByteArray[prompt, "UTF-8"],
-          ProcessEnvironment -> Normal @ Join[Association @ GetEnvironment[],
-            <|"CODEX_HOME" -> home|>]],
+          ProcessEnvironment -> Normal @ Join[
+            If[trainRoute === "APIKey",
+              KeySelect[Association @ GetEnvironment[], ! StringStartsQ[#, "CODEX", IgnoreCase -> True] &],
+              Association @ GetEnvironment[]],
+            <|"CODEX_HOME" -> home|>,
+            If[trainRoute === "APIKey",
+            <|"CODEX_API_KEY" -> NBAccess`NBGetAPIKey["openai",
+              PrivacySpec -> <|"AccessLevel" -> 1.0|>]|>, <||>]]],
         $Failed],
       If[NumericQ[tl], tl, Infinity], $TimedOut];
     ans = If[FileExistsQ[answerFile],
@@ -53841,6 +55417,50 @@ iCopyCodexAuth[targetHome_String] :=
     copied];
 iCopyCodexAuth[___] := {};
 
+(* 2026-12-20: 実行ごとの CODEX_HOME に写した auth.json (ログイン情報) を、実行後に残さない。
+   消すのは auth.json だけで、config.toml や実行記録は残す。消す場所は 4 つ:
+     - 起動用バッチの末尾 (iMakeCodexBat): 非同期実行が終わったとき。成功・失敗とも
+     - iKillRunProc: 非同期実行を止めたとき (バッチの末尾まで進まない)
+     - iCodexAuthScope: 起動前の失敗、同期実行の終了・中断
+     - iCodexSweepAuth: カーネルごと落ちたときの取り残し。次に Codex を使うとき消す *)
+iCodexRunHomeQ[home_String] :=
+  StringMatchQ[FileNameTake[home], "codex_home_" ~~ __] &&
+    ToLowerCase[ExpandFileName[home]] =!= ToLowerCase[ExpandFileName[iCodexDefaultHome[]]];
+iCodexRunHomeQ[_] := False;
+
+iCodexDropAuth[home_String] :=
+  With[{f = FileNameJoin[{home, "auth.json"}]},
+    If[iCodexRunHomeQ[home] && FileExistsQ[f], Quiet @ DeleteFile[f]]; Null];
+iCodexDropAuth[_] := Null;
+
+(* 実行中の別カーネルのものを消さないよう、1 日以上前に始まった実行の分だけ *)
+$iCodexAuthStaleSeconds = 86400;
+iCodexSweepAuth[base_String] := Quiet @ Check[
+  Scan[
+    Function[home, Module[{cfg = FileNameJoin[{home, "config.toml"}]},
+      If[FileExistsQ[FileNameJoin[{home, "auth.json"}]] &&
+          AbsoluteTime[] - AbsoluteTime[FileDate[If[FileExistsQ[cfg], cfg, home], "Modification"]] >
+            $iCodexAuthStaleSeconds,
+        iCodexDropAuth[home]]]],
+    FileNames["codex_home_*", base]], Null];
+iCodexSweepAuth[_] := Null;
+
+(* expr の間に写した分を、抜けるときに消す。keepQ[結果] が True のとき (= 非同期で
+   走り始めた) だけ残し、あとはバッチの末尾か iKillRunProc に任せる *)
+SetAttributes[iCodexAuthScope, HoldFirst];
+iCodexAuthScope[expr_, keepQ_] :=
+  Block[{$iCodexAuthHomes = {}},
+    Module[{res = None},
+      WithCleanup[
+        res = expr,
+        If[! TrueQ[keepQ[res]], Scan[iCodexDropAuth, $iCodexAuthHomes]]]]];
+
+(* 非同期実行 (runState) のプロセスを止める。Codex ならログイン情報の写しも消す *)
+iKillRunProc[runState_Association] :=
+  (Quiet @ KillProcess[Lookup[runState, "proc", None]];
+   iCodexDropAuth[Lookup[runState, "CodexHome", None]]);
+iKillRunProc[_] := Null;
+
 (* Resolve a complete set of per-run paths in one call. Returns an
    Association; does not touch the filesystem. *)
 iCodexResolveRunPaths[] :=
@@ -53982,15 +55602,26 @@ iWriteCodexConfig[codexHome_String, configText_String] :=
       Quiet @ CreateDirectory[codexHome,
         CreateIntermediateDirectories -> True]];
     If[! DirectoryQ[codexHome], Return[$Failed]];
+    (* 2026-12-20: 固定の CODEX_HOME に ChatGPT のログイン情報が残っていたら、API キー経路では使わない *)
+    If[$iCodexTrainingRoute === "APIKey" && FileExistsQ[FileNameJoin[{codexHome, "auth.json"}]],
+      Return[$Failed]];
     path = FileNameJoin[{codexHome, "config.toml"}];
     s = Quiet @ OpenWrite[path, BinaryFormat -> True];
     If[Head[s] =!= OutputStream, Return[$Failed]];
-    BinaryWrite[s, StringToByteArray[configText, "UTF-8"]];
+    BinaryWrite[s, StringToByteArray[configText <>
+      (* API キー経路: Codex が起こすコマンドへ *KEY* などの環境変数を渡さない *)
+      If[$iCodexTrainingRoute === "APIKey",
+        "\n[shell_environment_policy]\nignore_default_excludes = false\n", ""], "UTF-8"]];
     Close[s];
     (* Phase 5 (2026-05-26): carry the user's `codex login` credential
        into this per-run CODEX_HOME. Without auth.json every Codex API
-       call returns 401 Unauthorized and `codex exec` exits with 1. *)
-    Quiet @ iCopyCodexAuth[codexHome];
+       call returns 401 Unauthorized and `codex exec` exits with 1.
+       2026-12-20: 学習を許さない設定 (API キー経路) では ChatGPT のログイン情報を置かない。
+       キーが渡らなければ 401 で終わり、契約ログインで送られることはない。 *)
+    iCodexSweepAuth[DirectoryName[codexHome]];
+    If[$iCodexTrainingRoute =!= "APIKey",
+      If[ListQ[$iCodexAuthHomes], AppendTo[$iCodexAuthHomes, codexHome]];   (* iCodexAuthScope が消す *)
+      Quiet @ iCopyCodexAuth[codexHome]];
     If[FileExistsQ[path], path, $Failed]];
 iWriteCodexConfig[___] := $Failed;
 
@@ -54220,7 +55851,7 @@ iCodexRunFailure[stage_String, msg_String, extra_Association : <||>] :=
    ------------------------------------------------------------------ *)
 iMakeCodexBat[execCmd_Association, promptFile_String,
     answerFile_String, stdoutLog_String, stderrLog_String] :=
-  Module[{batFile, exe, argStr, codexHome, bc, strm, workDir},
+  Module[{batFile, exe, argStr, codexHome, bc, strm, workDir, dropAuth},
     workDir = Lookup[execCmd, "_WorkDir",
       Quiet @ Check[$ClaudeWorkingDirectory, iOpenaiWorkingDirectory[]]];
     If[!StringQ[workDir] || !DirectoryQ[workDir],
@@ -54236,14 +55867,32 @@ iMakeCodexBat[execCmd_Association, promptFile_String,
         Lookup[execCmd, "Arguments", {}]], " "];
     codexHome = Lookup[Lookup[execCmd, "Environment", <||>],
       "CODEX_HOME", Missing["KeyAbsent"]];
+    dropAuth = iCodexRunHomeQ[codexHome] && $iCodexTrainingRoute =!= "APIKey";
     bc = "@echo off\r\n" <>
          "chcp 65001 > nul\r\n" <>
+         (* 2026-12-20: 学習を許さない設定。ログインに関わる CODEX* の環境変数を引き継がない *)
+         If[$iCodexTrainingRoute === "APIKey",
+           "for /f \"delims==\" %%v in ('set CODEX 2^>nul') do set \"%%v=\"\r\n", ""] <>
          If[StringQ[codexHome],
            "set \"CODEX_HOME=" <> codexHome <> "\"\r\n", ""] <>
+         (* キーは起動側が環境変数で渡す (iTrainingWithKey) *)
+         If[$iCodexTrainingRoute === "APIKey",
+           "if defined CLAUDECODE_NOTRAIN_KEY goto cc_notrain_key\r\n" <>
+           "> \"" <> stderrLog <> "\" echo Error: [training-off:Launcher] Not sent: the API key was not passed to this launcher.\r\n" <>
+           "exit /b 1\r\n" <>
+           ":cc_notrain_key\r\n" <>
+           "set \"CODEX_API_KEY=%CLAUDECODE_NOTRAIN_KEY%\"\r\n" <>
+           "set \"CLAUDECODE_NOTRAIN_KEY=\"\r\n", ""] <>
+         If[dropAuth, "call ", ""] <>   (* codex は .cmd のことがあり、call が無いと次の行へ戻らない *)
          "\"" <> exe <> "\" " <> argStr <>
          " < \"" <> promptFile <> "\"" <>
          " > \"" <> stdoutLog <> "\"" <>
-         " 2> \"" <> stderrLog <> "\"\r\n";
+         " 2> \"" <> stderrLog <> "\"\r\n" <>
+         (* 2026-12-20: ログイン情報の写しを残さない (終了コードは Codex のものを返す) *)
+         If[dropAuth,
+           "set \"CC_RC=%ERRORLEVEL%\"\r\n" <>
+           "del /f /q \"" <> FileNameJoin[{codexHome, "auth.json"}] <> "\" >nul 2>nul\r\n" <>
+           "exit /b %CC_RC%\r\n", ""];
     If[!StringQ[bc],
       Print["  [iMakeCodexBat] ERROR: bat content is not a String"];
       Return[$Failed]];
@@ -54263,19 +55912,29 @@ iMakeCodexBat[___] := $Failed;
 Options[iRunChatgptCodexCLI] = Options[iPrepareCodexRun];
 
 iRunChatgptCodexCLI[prompt_String, opts : OptionsPattern[]] :=
+  iCodexAuthScope[iRunChatgptCodexCLICore[prompt, opts], False &];
+Options[iRunChatgptCodexCLICore] = Options[iRunChatgptCodexCLI];
+iRunChatgptCodexCLICore[prompt_String, opts : OptionsPattern[]] :=
   Module[
     {prep, projDir, codexHome, configPath, accessDirs, snapId,
      manifestHash, harnessFiles, permSpec, exe, promptFile,
      answerFile, answerText,
      execCmd, cmdList, env, fullEnv, runResult, exitCode, stdout,
-     stderr, model, profileHash, envHash, bundleReg, bundleId},
+     stderr, model, profileHash, envHash, bundleReg, bundleId, trainRoute},
+
+    (* 2026-12-20: 学習を許さない設定で API キー経路が使えなければ起動しない *)
+    trainRoute = iTrainingRoute["chatgptcodex", OptionValue["Notebook"]];
+    If[! MemberQ[{"Default", "APIKey"}, trainRoute],
+      iCodexRecordOutcome["refused", "TrainingNotAllowed", <|"Via" -> "sync"|>];
+      Return @ iCodexRunFailure["TrainingNotAllowed",
+        iTrainingBlockedMessage[trainRoute, "chatgptcodex"]]];
 
     (* BreakPtr: 送信直前ブレーク (Codex CLI 同期) *)
     iLLMBreakpointGate["Codex CLI (sync)", <|"Provider" -> "chatgptcodex",
       "Model" -> "(codex)", "Prompt" -> prompt|>];
 
     (* steps 1-7 *)
-    prep = iPrepareCodexRun[opts];
+    prep = Block[{$iCodexTrainingRoute = trainRoute}, iPrepareCodexRun[opts]];
     If[FailureQ[prep], Return[prep]];
     If[! AssociationQ[prep] || Lookup[prep, "Status"] =!= "Prepared",
       Return @ iCodexRunFailure["Prepare",
@@ -54332,7 +55991,13 @@ iRunChatgptCodexCLI[prompt_String, opts : OptionsPattern[]] :=
        could not even be found. Merge CODEX_HOME into a copy of the
        current environment instead. *)
     fullEnv = If[AssociationQ[env] && Length[env] > 0,
-      Normal @ Join[Association @ GetEnvironment[], env],
+      Normal @ Join[
+        If[trainRoute === "APIKey",
+          KeySelect[Association @ GetEnvironment[], ! StringStartsQ[#, "CODEX", IgnoreCase -> True] &],
+          Association @ GetEnvironment[]], env,
+        If[trainRoute === "APIKey",
+            <|"CODEX_API_KEY" -> NBAccess`NBGetAPIKey["openai",
+              PrivacySpec -> <|"AccessLevel" -> 1.0|>]|>, <||>]],
       Automatic];
 
     runResult = Quiet @ Check[
@@ -54434,20 +56099,32 @@ Options[iLaunchCodexExecAsync] = Join[
   Options[iPrepareCodexRun], {"Timeout" -> Automatic}];
 
 iLaunchCodexExecAsync[prompt_String, opts : OptionsPattern[]] :=
+  iCodexAuthScope[iLaunchCodexExecAsyncCore[prompt, opts],
+    AssociationQ[#] && MatchQ[Lookup[#, "proc"], _ProcessObject] &];
+Options[iLaunchCodexExecAsyncCore] = Options[iLaunchCodexExecAsync];
+iLaunchCodexExecAsyncCore[prompt_String, opts : OptionsPattern[]] :=
   Module[
     {prep, projDir, codexHome, configPath, accessDirs, snapId,
      manifestHash, permSpec, exe, promptFile, answerFile,
      stdoutLog, stderrLog, execCmd, batFile, proc, ts, envHash,
-     profileHash, timeoutOpt, prepOpts},
+     profileHash, timeoutOpt, prepOpts, trainRoute},
     prepOpts = FilterRules[{opts}, Options[iPrepareCodexRun]];
     timeoutOpt = OptionValue["Timeout"];
+
+    (* 2026-12-20: 学習を許さない設定で API キー経路が使えなければ起動しない *)
+    trainRoute = iTrainingRoute["chatgptcodex", OptionValue["Notebook"]];
+    If[! MemberQ[{"Default", "APIKey"}, trainRoute],
+      iCodexRecordOutcome["refused", "TrainingNotAllowed", <|"Via" -> "async"|>];
+      Return @ iCodexRunFailure["TrainingNotAllowed",
+        iTrainingBlockedMessage[trainRoute, "chatgptcodex"]]];
 
     (* BreakPtr: 送信直前ブレーク (Codex CLI 非同期) *)
     iLLMBreakpointGate["Codex CLI (async)", <|"Provider" -> "chatgptcodex",
       "Model" -> "(codex)", "Prompt" -> prompt|>];
 
     (* steps 1-7: shared with the sync runner *)
-    prep = iPrepareCodexRun[Sequence @@ prepOpts];
+    prep = Block[{$iCodexTrainingRoute = trainRoute},
+      iPrepareCodexRun[Sequence @@ prepOpts]];
     If[FailureQ[prep], Return[prep]];
     If[! AssociationQ[prep] || Lookup[prep, "Status"] =!= "Prepared",
       Return @ iCodexRunFailure["Prepare",
@@ -54488,15 +56165,18 @@ iLaunchCodexExecAsync[prompt_String, opts : OptionsPattern[]] :=
       Return @ iCodexRunFailure["ExecCommand",
         "The Codex exec command could not be built."]];
 
-    batFile = iMakeCodexBat[
-      Append[execCmd, "_WorkDir" -> projDir],
-      promptFile, answerFile, stdoutLog, stderrLog];
+    batFile = Block[{$iCodexTrainingRoute = trainRoute},
+      iMakeCodexBat[
+        Append[execCmd, "_WorkDir" -> projDir],
+        promptFile, answerFile, stdoutLog, stderrLog]];
     If[! StringQ[batFile],
       Return @ iCodexRunFailure["BatchFile",
         "The Codex launch batch file could not be written."]];
 
     proc = Quiet @ Check[
-      StartProcess[{"cmd", "/c", batFile}], $Failed];
+      If[trainRoute === "APIKey",
+        iTrainingWithKey["chatgptcodex", StartProcess[{"cmd", "/c", batFile}]],
+        StartProcess[{"cmd", "/c", batFile}]], $Failed];
     If[! MatchQ[proc, _ProcessObject],
       Return @ iCodexRunFailure["Launch",
         "codex exec could not be started. Check that the Codex CLI " <>

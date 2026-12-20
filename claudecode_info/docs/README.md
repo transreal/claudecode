@@ -327,13 +327,15 @@ ShowClaudePalette[]
 | `$ClaudeMDContent` | `""` | 読み込まれた CLAUDE.md の内容。空の場合は未検出または内容なし |
 | `$ClaudeAccessibleDirs` | `{$packageDirectory}` | Claude Code に Read 許可する追加ディレクトリ。パスを見せないことがファイアウォールの本質であり、安易な追加は避けること。`$packageDirectory` 配下以外の新規ディレクトリを追加すると、初回使用時に許可確認ダイアログが表示される |
 | `$ClaudeNBDirAccess` | `"list"` | NotebookDirectory のアクセスレベル(`"list"` / `"read"` / `"readwrite"`) |
-| `$ClaudeFallbackModels` | `{{"chatgptcodex","gpt-5.6-sol"},{"anthropic","claude-opus-5"},{"openai","gpt-5.5"}}` | フォールバックモデル優先順位。各要素は `{provider, model}` または `{provider, model, url}`。`"lmstudio"` プロバイダーや `"llamacpp"` プロバイダーでローカル LLM も、`"zai"` プロバイダーで z.ai(GLM シリーズ)の課金 API も、`"kimi"` プロバイダーで Kimi(Moonshot AI)の課金 API も指定可能。候補を順に試す際は 429・過負荷エラーの連続発生を避けるため指数バックオフ(1秒→2秒→4秒上限)で次候補を起動。Claude Code CLI の OAuth 認証切れ(401 authentication_failed)もレート制限と同格の検出対象としてフォールバック判定に組み込まれる(2026-08-28) |
+| `$ClaudeFallbackModels` | `{{"chatgptcodex","gpt-6.3-astra"},{"anthropic","claude-opus-5"},{"openai","gpt-6.3-astra"}}` | フォールバックモデル優先順位。各要素は `{provider, model}` または `{provider, model, url}`。`"lmstudio"` プロバイダーや `"llamacpp"` プロバイダーでローカル LLM も、`"zai"` プロバイダーで z.ai(GLM シリーズ)の課金 API も、`"kimi"` プロバイダーで Kimi(Moonshot AI)の課金 API も指定可能。候補を順に試す際は 429・過負荷エラーの連続発生を避けるため指数バックオフ(1秒→2秒→4秒上限)で次候補を起動。Claude Code CLI の OAuth 認証切れ(401 authentication_failed)もレート制限と同格の検出対象としてフォールバック判定に組み込まれる(2026-08-28) |
 | `$ClaudePrivateModel` | `{}` | 秘密データ処理用のローカルモデル指定 |
 | `$ClaudeLlamaCppBaseURL` | `"http://127.0.0.1:8080"` | llama.cpp(llama-server)をベースにしたローカルプロバイダの既定接続先。`$ClaudeModel`/`$ClaudePrivateModel` の第3要素(カスタム URL)で呼び出しごとに上書き可能 |
 | `$ClaudeLocalLLMProvider` | `Automatic` | このマシン自身(localhost)で動かすローカル LLM エンジンの明示指定(2026-09-08 追加)。`"lmstudio"` / `"llamacpp"` / `"freetoken"` のいずれか1つ、または `All`(排他を解除)。`Automatic`(既定)は `$ClaudeMachineLocalLLMProvider` の対応表 → 既定 `"lmstudio"` の順で解決する |
 | `$ClaudeMachineLocalLLMProvider` | 未登録は既定にフォールバック | マシン名 → そのマシン自身で動かすローカル LLM エンジン名の対応表。`$ClaudeLocalLLMProvider -> Automatic` のときの解決に使われる |
 | `$ClaudePaletteProviders` | `{"claudecode", "chatgptcodex", "anthropic", "openai"}` | パレットの `P:` ボタンで選択できる provider の登録簿。ここに登録していない provider はトグル候補に出ない。API キー未設定のメーター制 provider や、選んだ瞬間にローカル推論サーバへ接続してしまう provider を環境ごとに締め出すための設定。`zai` / `kimi` / `lmstudio` / `freetoken` / `llamacpp` は opt-in。`All` で既知 provider をすべて解禁。パレット UI の候補制御のみで、`Model -> {provider, model}` の明示指定には影響しない |
 | `$ClaudePalettePrivateProviders` | `{"lmstudio"}` | 秘密モデル枠(赤枠 `P:`)の登録簿。プライバシーレベル 1.0 のローカル provider のみが対象 |
+| `$ClaudeAllowTraining` | `Automatic` | 入力を学習に使われうる経路で送ってよいか。`Automatic` はノートブックごとの設定(パレットの「学習:」)に従う。`False` は常に許さない。詳細は「入力の学習利用と「学習:」スイッチ」を参照 |
+| `$ClaudeTrainingPolicy` | `<||>` | provider ごとの学習利用の扱い(`"NotUsed"` / `"Possible"`)の上書き。例: Team / Enterprise 契約なら `<|"claudecode" -> "NotUsed"|>` |
 | `$ClaudeLMStudioPaletteLoadedOnly` | `True` | パレットの LM Studio モデル一覧を「現在ロード済みのモデルのみ」に絞るか「LM Studio が把握している全モデル」まで含めるかを制御。LM Studio サーバーに到達できない場合は SourceVault のカタログ、それも取得できない場合は静的リストに自動フォールバック |
 | `$ClaudeLMStudioIntegrations` | `{}` | LM Studio 使用時に有効にする MCP サーバー ID のリスト(例: `{"mcp/exa"}`)。mcp.json に登録済みのサーバーを指定すると、LM Studio がサーバー側で tool-call を自動実行する |
 | `$ClaudeTestModel` | `$ClaudeModel と同じ` | `ClaudeCheckSeparation` 等のテスト用モデル名。未設定の場合はロード時に `$ClaudeModel` と同じ値に初期化される |
@@ -555,7 +557,7 @@ ClaudeEval["タスクの説明"]   (* 再び CLI 経由 *)
 |--------|------|
 | **△ 機密マーク** | 選択中のセルを機密セルとしてマーク(プロンプトから自動除外) |
 | **⊗ 機密解除** | 機密マークを解除 |
-| **▷ スキャン** | ノートブック全体をスキャンして機密変数参照セルを自動マーク(`ScanConfidentialCells[]`) |
+| **▷ スキャン** | ノートブック全体をスキャンして機密の印を付け直し(`ScanConfidentialCells[]`)、確認のうえで印の付いた平文のセルを暗号化 |
 
 #### サービス起動/停止トグル(拡張ポイント)
 
@@ -580,10 +582,30 @@ ClaudeEval["タスクの説明"]   (* 再び CLI 経由 *)
 |----------|--------|------|
 | **モデル** | Opus / Sonnet / Default | 使用モデルを切り替え |
 | **エフォート** | (Off /) Low / Medium / High / Max | 標準モデルの思考量。claudecode では Think トリガー強度(Low: 思考なし、Max: ultrathink)、lmstudio では `reasoning`(Off = thinking 無効、Max は xhigh があれば xhigh) |
+| **学習:** | 可能性あり / なし / なし(API課金) / 送信停止 | 選択中のモデルで、入力が学習に使われうるかの表示。切り替えられるときだけクリックでき、それ以外は灰色の表示のみ |
 | **E:** | Off / Low / Medium / High / Max | 秘密モデル `$ClaudePrivateModel` の思考量。標準モデルとは独立。既定 Medium |
 | **課金API** | 禁止 / 許可 | `Fallback -> True/False` を制御 |
 | **P:** | provider 循環切替 | クリックのたびに provider を切り替え。候補は登録簿 `$ClaudePaletteProviders` に登録したものだけ(既定は claudecode / chatgptcodex / anthropic / openai。zai / kimi / lmstudio / freetoken / llamacpp は opt-in)。秘密モデル枠の `P:` は `$ClaudePalettePrivateProviders`(既定 `{"lmstudio"}`)で制御 |
 | **M:** | モデル候補リスト | provider 別のモデルを選択。ChatGPTCodex 選択時は SourceVault のモデルレジストリから取得され、claudecode/anthropic 選択時も既定候補が SourceVault 経由で動的解決される(解決できない場合は `claude-opus-5` にフォールバック)。lmstudio 選択時は `$ClaudeLMStudioPaletteLoadedOnly` によりロード済みモデルのみ／全モデルのいずれを表示するか制御される |
+
+#### 入力の学習利用と「学習:」スイッチ(2026-12-20 追加)
+
+プロンプトや添付ファイルが学習に使われうるかは、モデルではなく**送信の経路(契約)**で決まります。各社の規約を確認した 2026-12-20 時点の扱いは次のとおりです。疑わしいものは「可能性あり」と表示します。
+
+| provider | 表示 | 切り替え |
+|----------|------|----------|
+| `claudecode`(契約ログイン) | 可能性あり(アカウントの設定による) | できる: `ANTHROPIC_API_KEY` で動かすと商用規約になり、学習に使われない |
+| `chatgptcodex`(ChatGPT ログイン) | 可能性あり(アカウントの設定による) | できる: `OPENAI_API_KEY` で動かすと API の規約になり、既定では学習に使われない |
+| `anthropic` / `openai` / `zai`(標準 API) | なし | できない(表示のみ) |
+| `kimi`、一覧に無い provider、公式以外の URL | 可能性あり | できない(表示のみ) |
+| `lmstudio` / `freetoken` / `llamacpp` | なし(ローカル) | できない(表示のみ) |
+
+- 切り替えには、**課金API = 許可**と API キーの登録が必要です。「なし(API課金)」の間は**従量課金**になります。
+- キーが無い、または課金 API が禁止の状態では「送信停止」となり、送らずにエラーを返します。契約ログインに黙って戻ることはありません。
+- 「なし(API課金)」の間は、契約の利用枠ではなく **API キー側の利用上限**(Claude Console / OpenAI の管理画面で設定)が適用されます。
+- 設定はノートブックごとに保存されます。既定は許可(従来と同じ動作)です。
+- 契約ログインのまま学習を止めるには、各サービスのアカウント設定を変えてください(Claude: Privacy の Model Improvement、ChatGPT: Data controls の Improve the model for everyone)。パレットはアカウント設定を読み取れないので、表示は「可能性あり」のままです。
+- 仕様生成などのヘッドレス実行は、許さない設定では送信しません。`SourceVault_issues` と `ResoLoop_builder` が直接起動する CLI は、このスイッチの対象外です。
 
 #### セッション セクション
 
@@ -602,7 +624,7 @@ ClaudeEval["タスクの説明"]   (* 再び CLI 経由 *)
 (* フォールバックモデルにローカルモデルを追加 *)
 $ClaudeFallbackModels = {
   {"anthropic", "claude-opus-5"},
-  {"openai", "gpt-5.5"},
+  {"openai", "gpt-6.3-astra"},
   {"lmstudio", "openai/gpt-oss-20b", "http://192.168.x.x:1234"}
 };
 
@@ -695,7 +717,7 @@ ClaudeEval["1 から 100 までの和を求めてください"]
 $ClaudeModel = {"claudecode", "claude-opus-5"}
 ```
 
-Codex provider は Claude CLI と同じ非同期実行経路で動作します。Codex 実行ごとに一時的な作業ディレクトリと `CODEX_HOME` を作成し、`codex login` の認証情報(`auth.json`)を自動的に引き継いだうえで、`codex exec` をバックグラウンドで起動して結果をポーリングします。実行中にカーネルがブロックされることはありません。
+Codex provider は Claude CLI と同じ非同期実行経路で動作します。Codex 実行ごとに一時的な作業ディレクトリと `CODEX_HOME` を作成し、`codex login` の認証情報(`auth.json`)を自動的に引き継いだうえで、`codex exec` をバックグラウンドで起動して結果をポーリングします。実行中にカーネルがブロックされることはありません。引き継いだ `auth.json` の写しは、成功・失敗・中断のいずれでも実行後に削除されます(カーネルごと終了した場合は、1日以上たってから次に Codex を使うときに削除)。実行記録は残ります。
 
 Claude Code CLI も Codex CLI もサブスクリプション契約に基づく CLI であり、メーター制 API(`anthropic` / `openai` provider)とは課金体系が異なります。claudecode の課金 API ガードは `chatgptcodex` provider を無課金扱いとするため、課金 API を許可しない設定でも Codex 経由のコード生成が利用できます。
 

@@ -34,6 +34,8 @@ Claude Directives/
     100-async-tool-execution.md AsyncToolExec(Phase 32k Step 3 Phase A〜D2)の必須ルール
     101-sourcevault-stage-status.md SourceVault.wl 開発時の前提制約 (paths 制約: SourceVault*.wl / sourcevault*.md)。Phase 35 依存・iSanitizeForJSON 必須・ReadByteArray 経路必須等
     111-lean-proof-workflow.md  証明の依頼は LeanAssist で: Mathematica で設定を表現 (GeometricScene / Graph / 論理式) して可視化 → Lean*Report で Lean に渡し Status・公理を正直に報告 (guardrail)
+    113-vrchat-client-eac.md    VRChat のクライアントを AI が起動・改造・解析せず EAC に触らない。クライアントの試験は所有者が指示して見ている SDK の Build & Test だけ (safety)
+    114-resonite-policy-ai-tagging.md Resonite は MOD・ResoniteLink・API を認めている (113 は当てはめない)。AI で作った物の AI_GeneratedContent を保つ・保護やモデレーションを回避しない・Resonite のデータで学習させない・Yellow-Dog-Man の GitHub に LLM の文を出さない (guardrail)
 
   skills/                    ← 特定タスクの具体手順とパターン集
     wolfram-general/            Wolfram Language コーディング手順・出力方針

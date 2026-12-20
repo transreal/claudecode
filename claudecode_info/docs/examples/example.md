@@ -236,7 +236,7 @@ Claude Code が利用制限に達した場合の代替モデルを設定しま�
 
 ```mathematica
 $ClaudeFallbackModels = {
-  {"chatgptcodex", "gpt-5.5"},
+  {"chatgptcodex", "gpt-6.3-astra"},
   {"anthropic", "claude-opus-4-8"},
   {"lmstudio", "openai/gpt-oss-20b", "http://127.0.0.1:1234"}
 }
@@ -1060,7 +1060,7 @@ ClaudeOpenSourceVaultURI["sv://snapshot/spec/abc123def456"]
 $ClaudeAdvisaryModel = {"chatgptcodex", "Automatic"}
 
 (* 特定のモデルを指定 *)
-$ClaudeAdvisaryModel = {"chatgptcodex", "gpt-5.5"}
+$ClaudeAdvisaryModel = {"chatgptcodex", "gpt-6.3-astra"}
 
 (* ベアプロバイダ文字列も受け付ける *)
 $ClaudeAdvisaryModel = "chatgptcodex"
