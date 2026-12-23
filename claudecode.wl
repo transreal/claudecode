@@ -4309,8 +4309,8 @@ iNBFileRunPrivateNode[nb_NotebookObject, tag_String,
     parsed = Quiet @ Check[
       Association @ KeyValueMap[
         Function[{k,v}, ToExpression[k]->If[StringQ[v],v,ToString[v]]],
-        ImportString[First[StringCases[rawResp,
-          RegularExpression["\\{[^{}]+\\}"],1],rawResp],"RawJSON"]],
+        iClaudeJSONFromText[First[StringCases[rawResp,
+          RegularExpression["\\{[^{}]+\\}"],1],rawResp]]],
       <||>];
     If[!AssociationQ[parsed], <||>, parsed]
   ];
@@ -4419,6 +4419,39 @@ iFileAccessContext[userPrompt_String:""] := Module[
   StringJoin[Riffle[lines, "\n"]] <> "\n\n"
 ];
 
+(* 2026-12-23: JSON text whose form is not known in advance.  ImportString[s, "RawJSON"] reads the characters of s as bytes, so it
+   returns $Failed for a decoded string (a character above 255, or a lone Latin-1 character); Developer`ReadRawJSONString is the
+   reverse and turns a byte string into mojibake without a message.  Decide by the character codes: a string whose characters are
+   the bytes of valid UTF-8 is parsed as those bytes, any other string is encoded first.  For a string that ImportString could
+   read, the result is the same. *)
+iClaudeJSONFromText[s_String] := Module[{codes = ToCharacterCode[s], mx, b, r = $Failed},
+  If[codes === {}, Return[$Failed]];
+  mx = Max[codes];
+  If[mx <= 255,
+    b = ByteArray[codes];
+    If[mx <= 127 || TrueQ[Quiet[StringToByteArray[ByteArrayToString[b, "UTF-8"], "UTF-8"] === b]],
+      r = Quiet @ Check[ImportByteArray[b, "RawJSON"], $Failed]]];
+  If[! AssociationQ[r] && ! ListQ[r],
+    r = Quiet @ Check[ImportByteArray[StringToByteArray[s, "UTF-8"], "RawJSON"], $Failed]];
+  r];
+iClaudeJSONFromText[_] := $Failed;
+
+(* settings.json as an Association; <||> when the file is missing or is not JSON.  2026-12-23: read the bytes.  The old reader,
+   ImportString[Import[file, "Text"], "RawJSON"], returned $Failed for a file with any non-ASCII character, and
+   iInjectSettingsPermissions then wrote the file back with nothing but the injected permissions: the deny rules and hooks of a
+   copied settings.json were lost. *)
+iClaudeReadSettingsJSON[file_String] := Module[{b, s, r = $Failed},
+  If[! FileExistsQ[file], Return[<||>]];
+  b = Quiet @ Check[ReadByteArray[File[file]], $Failed];
+  If[ByteArrayQ[b] && Length[b] > 0,
+    s = Quiet @ Check[ByteArrayToString[b, "UTF-8"], $Failed];
+    If[StringQ[s],
+      If[StringLength[s] > 0 && First[ToCharacterCode[StringTake[s, 1]]] === 65279, s = StringDrop[s, 1]];
+      r = iClaudeJSONFromText[s]];
+    If[! AssociationQ[r], r = Quiet @ Check[ImportByteArray[b, "RawJSON"], $Failed]]];
+  If[AssociationQ[r], r, <||>]];
+iClaudeReadSettingsJSON[_] := <||>;
+
 (* \:30c7\:30a3\:30ec\:30af\:30c8\:30ea\:30d1\:30b9\:304b\:3089 Read \:8a31\:53ef\:6587\:5b57\:5217\:3092\:751f\:6210 *)
 iMakeReadPermission[dir_String] :=
   "Read(" <> StringReplace[StringReplace[dir, "\\" -> "/"],
@@ -4427,9 +4460,7 @@ iMakeReadPermission[dir_String] :=
 (* settings.json \:306b Read \:8a31\:53ef\:3092\:6ce8\:5165\:3059\:308b *)
 iInjectSettingsPermissions[settingsFile_String, dirs_List] :=
   Module[{json, perms, allow, newAllow, newEntries, strm},
-    json = If[FileExistsQ[settingsFile],
-      Quiet @ Check[ImportString[Import[settingsFile, "Text"], "RawJSON"], <||>],
-      <||>];
+    json = iClaudeReadSettingsJSON[settingsFile];
     If[!AssociationQ[json], json = <||>];
 
     perms = Lookup[json, "permissions", <||>];
@@ -4446,8 +4477,9 @@ iInjectSettingsPermissions[settingsFile_String, dirs_List] :=
       CreateDirectory[DirectoryName[settingsFile],
         CreateIntermediateDirectories -> True]];
     strm = OpenWrite[settingsFile, BinaryFormat -> True];
-    BinaryWrite[strm, ExportString[
-      ExportString[json, "RawJSON"], "Text", CharacterEncoding -> "UTF-8"]];
+    (* 2026-12-23: write the UTF-8 bytes once.  The old form encoded the byte string from ExportString a second time, so a
+       non-ASCII path reached the CLI as mojibake. *)
+    BinaryWrite[strm, StringToByteArray[ExportString[json, "RawJSON"], "ISO8859-1"]];
     Close[strm];
   ];
 
@@ -6658,9 +6690,22 @@ If[!ValueQ[$iClaudeDiagSpoolMaxBytes], $iClaudeDiagSpoolMaxBytes = 20*^6];
 If[!AssociationQ[$iClaudeDiagRecent], $iClaudeDiagRecent = <||>];
 If[!ValueQ[$iClaudeDiagLastPruneAt], $iClaudeDiagLastPruneAt = 0];
 
-iClaudeDiagSpoolDir[] :=
-  FileNameJoin[{$UserBaseDirectory, "ApplicationData", "ClaudeRuntime",
-    "diag-spool"}];
+(* 2026-12-22: 試験の seam。以前は置き場が固定で、claudecode を読み込んだ試験の emit (LLMCall・PreflightFailed など) が所有者の
+   本物の diag-spool に入り、FE の tick が 1 分以内に本物の診断ログへ取り込んでいた (12-22 に試験の LLMCall 11 件を確認)。
+   来歴 spool (iClaudeProvSpoolDir) と同じく SourceVault 側の変数を弱参照する。取り込み側 (SourceVault_diagnostics.wl の
+   iSVDiagSpoolDir) と同じ規則:
+     1. $SourceVaultDiagSpoolRoot が文字列                -> そこ
+     2. 無くて $SourceVaultProvSpoolRoot が文字列        -> <そこ>/diag-spool
+        (来歴 spool を退避するのは試験だけ。claudecode を読み込む試験は必ず置く: test_spool_isolation_scan_test S2)
+     3. どちらも無ければ以前の固定の置き場 (所有者のカーネルと service はここ。動作は変わらない) *)
+iClaudeDiagSpoolDir[] := Which[
+  StringQ[SourceVault`$SourceVaultDiagSpoolRoot] && SourceVault`$SourceVaultDiagSpoolRoot =!= "",
+    SourceVault`$SourceVaultDiagSpoolRoot,
+  StringQ[SourceVault`$SourceVaultProvSpoolRoot] && SourceVault`$SourceVaultProvSpoolRoot =!= "",
+    FileNameJoin[{SourceVault`$SourceVaultProvSpoolRoot, "diag-spool"}],
+  True,
+    FileNameJoin[{$UserBaseDirectory, "ApplicationData", "ClaudeRuntime",
+      "diag-spool"}]];
 
 iClaudeDiagUTCNowISO[] :=
   DateString[TimeZoneConvert[Now, 0], "ISODateTime"] <> "Z";
@@ -39626,9 +39671,7 @@ iGetPermissionsInfo[] :=
   Module[{workDir, settingsFile, json, perms, allow, deny, result},
     workDir = iClaudeWorkingDirectory[];
     settingsFile = FileNameJoin[{workDir, ".claude", "settings.json"}];
-    json = If[FileExistsQ[settingsFile],
-      Quiet @ Check[ImportString[Import[settingsFile, "Text"], "RawJSON"], <||>],
-      <||>];
+    json = iClaudeReadSettingsJSON[settingsFile];
     If[!AssociationQ[json], json = <||>];
     perms = Lookup[json, "permissions", <||>];
     If[!AssociationQ[perms], perms = <||>];
@@ -54721,8 +54764,9 @@ iCodexCLIVersion[] :=
 iCodexSandboxReadState[] :=
   Module[{f = iCodexSandboxStateFile[], a},
     If[! FileExistsQ[f], Return[<||>]];
+    (* 2026-12-23: iClaudeJSONFromText reads the file of the old writer (UTF-8 encoded twice) and of the new one *)
     a = Quiet @ Check[
-      ImportString[ByteArrayToString[ReadByteArray[f], "UTF-8"], "RawJSON"],
+      iClaudeJSONFromText[ByteArrayToString[ReadByteArray[f], "UTF-8"]],
       <||>];
     If[AssociationQ[a], a, <||>]];
 
@@ -54736,7 +54780,7 @@ iCodexSandboxWriteState[all_Association] :=
     s = Quiet @ OpenWrite[tmp, BinaryFormat -> True];
     If[Head[s] =!= OutputStream, Return[$Failed]];
     BinaryWrite[s, StringToByteArray[
-      ExportString[all, "RawJSON", "Compact" -> False], "UTF-8"]];
+      ExportString[all, "RawJSON", "Compact" -> False], "ISO8859-1"]];
     Close[s];
     Quiet[If[FileExistsQ[f], DeleteFile[f]]];
     Quiet @ RenameFile[tmp, f];
@@ -54878,7 +54922,7 @@ ClaudeCodexSandboxSetup[] :=
         Quiet @ Check[TimeConstrained[
           RunProcess[Join[iCodexCmdPrefix[],
               {exe, "sandbox", "-P", Lookup[spec, "ProfileName", "nbaccess-codex"],
-               "-C", proj, "--", "cmd", "/c", ".\selftest.cmd"}], All,
+               "-C", proj, "--", "cmd", "/c", ".\\selftest.cmd"}], All,
             ProcessEnvironment -> Normal @ Join[Association @ GetEnvironment[],
               <|"CODEX_HOME" -> home|>],
             ProcessDirectory -> proj], 180, $TimedOut], $Failed],
@@ -55131,28 +55175,32 @@ iCodexReadLedger[] :=
   Module[{f = iCodexOutcomeLedgerFile[], l},
     If[! FileExistsQ[f], Return[{}]];
     l = Quiet @ Check[
-      ImportString[ByteArrayToString[ReadByteArray[f], "UTF-8"], "RawJSON"], {}];
+      iClaudeJSONFromText[ByteArrayToString[ReadByteArray[f], "UTF-8"]], {}];
     If[ListQ[l], Select[l, AssociationQ], {}]];
 
 (* outcome: "success" | "error" | "refused" (サンドボックス未確認で起動しなかった) *)
 iCodexRecordOutcome[outcome_String, failureClass_, extra_Association : <||>] :=
   Quiet @ Check[
-    Module[{rec, led, f, tmp, s},
+    Module[{rec, led, f, tmp, s, bytes},
       rec = Join[<|
         "At" -> DateString[TimeZoneConvert[Now, 0], "ISODateTime"] <> "Z",
         "AbsTime" -> Round[AbsoluteTime[]],
         "Outcome" -> outcome,
-        "FailureClass" -> If[StringQ[failureClass], failureClass, None],
+        (* 2026-12-23: Null, not None.  JSON cannot hold None, so the export of every record without a failure class
+           (every success) failed, and the ledger was replaced by an empty file. *)
+        "FailureClass" -> If[StringQ[failureClass], failureClass, Null],
         "Machine" -> $MachineName|>,
         KeySelect[extra, MemberQ[{"Via", "ExitCode", "DurationMs", "Model"}, #] &]];
       led = With[{l = Append[iCodexReadLedger[], rec]}, Take[l, -Min[200, Length[l]]]];
       f = iCodexOutcomeLedgerFile[];
       Quiet @ CreateDirectory[DirectoryName[f], CreateIntermediateDirectories -> True];
       tmp = f <> ".tmp";
-      s = Quiet @ OpenWrite[tmp, BinaryFormat -> True];
+      (* the bytes are made first: when the export fails the ledger stays as it is *)
+      bytes = Quiet @ Check[StringToByteArray[
+        ExportString[led, "RawJSON", "Compact" -> True], "ISO8859-1"], $Failed];
+      s = If[ByteArrayQ[bytes], Quiet @ OpenWrite[tmp, BinaryFormat -> True], $Failed];
       If[Head[s] === OutputStream,
-        BinaryWrite[s, StringToByteArray[
-          ExportString[led, "RawJSON", "Compact" -> True], "UTF-8"]];
+        BinaryWrite[s, bytes];
         Close[s];
         Quiet[If[FileExistsQ[f], DeleteFile[f]]];
         Quiet @ RenameFile[tmp, f]];
