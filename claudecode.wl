@@ -995,7 +995,7 @@ $iPaletteModelsByProvider = <|
      \:65b0\:30e2\:30c7\:30eb\:8ffd\:52a0\:6642\:306f\:3053\:306e\:30ea\:30b9\:30c8\:306b id \:3092\:8db3\:3059\:3002 *)
   "kimi"         -> {"kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed",
                      "kimi-k2.6"},
-  "lmstudio"     -> {"qwen3.8-27b", "qwen3.6-27b", "qwen3.5-27b",
+  "lmstudio"     -> {"muse-glimmer-1.5-30b", "qwen3.8-27b", "qwen3.6-27b", "qwen3.5-27b",
                      "qwen3-coder-30b", "gpt-oss-120b"},
   (* FreeToken (localhost:1919)。サーバは 1 モデル常駐なので候補は
      ライブ一覧 (/v1/models) が第一、この静的リストはサーバ不通時の
@@ -1255,14 +1255,16 @@ iPaletteEffortLabel[effort_] := Switch[effort,
    写る。llamacpp (llama-server) は OpenAI 互換 body に thinking スイッチが
    無く、サンプリングも起動時 (/etc/llm-server.env) で固定されているため
    "off" を出しても効かない。出せない選択肢は循環に含めない (2026-08-29)。 *)
-iPaletteEffortCycle[provider_] :=
+(* 2026-12-27: 思考を切れないモデル (呼び出しプロファイルの "CanDisable" -> False。Muse Glimmer) でも "off" を出さない *)
+iPaletteEffortCycle[provider_, model_:None] :=
   If[iLocalOAIProviderQ[provider] &&
-     StringQ[provider] && ToLowerCase[provider] =!= "llamacpp",
+     StringQ[provider] && ToLowerCase[provider] =!= "llamacpp" &&
+     iModelThinkingOffQ[model],
     {"off", "low", "medium", "high", "max"},
     {"low", "medium", "high", "max"}];
 
-iPaletteNextEffort[provider_, cur_] :=
-  Module[{cyc = iPaletteEffortCycle[provider], idx},
+iPaletteNextEffort[provider_, cur_, model_:None] :=
+  Module[{cyc = iPaletteEffortCycle[provider, model], idx},
     idx = Position[cyc, cur, {1}, Heads -> False];
     idx = If[Length[idx] >= 1, idx[[1, 1]], 0];
     cyc[[Mod[idx, Length[cyc]] + 1]]];
@@ -12780,8 +12782,16 @@ iClaudeCLISyncResultText[raw_String, durationMs_] :=
       True, ""]];
 
 (* \:4f4e\:30ec\:30d9\:30eb\:540c\:671f\:547c\:3073\:51fa\:3057\:ff08\:5c65\:6b74\:4fdd\:5b58\:306a\:3057\:ff09 *)
+(* 2026-12-25: CLI との受け渡しファイルの名前に使う、カーネルをまたいで重ならない印。
+   以前は UnixTime (秒) だけだったので、別々のカーネルが同じ秒に呼ぶと同じファイルを使い、
+   片方がもう片方の応答を受け取っていた (翻訳ノートに別の論文のページが混ざった)。
+   エラーにはならないので、呼び出し側では気づけない。 *)
+iClaudeFileStamp[] := ToString[UnixTime[]] <> "_" <>
+  StringTake[StringDelete[CreateUUID[], "-"], 16];
+
 iClaudeQueryRaw[prompt_] := Module[
-  {outFile, promptFile, batFile, res, raw, norm, workDir, t0, dur},
+  {outFile, promptFile, batFile, res, raw, norm, workDir, t0, dur,
+   stamp = iClaudeFileStamp[]},
 
   norm       = iNormalizePrompt[iInjectAttachments[prompt]];
   (* Claude Code \:304c\:30a2\:30af\:30bb\:30b9\:3067\:304d\:308b\:30ed\:30fc\:30ab\:30eb\:30c7\:30a3\:30ec\:30af\:30c8\:30ea\:306b\:51fa\:529b\:3002
@@ -12797,9 +12807,9 @@ iClaudeQueryRaw[prompt_] := Module[
      !MemberQ[$ClaudeAccessibleDirs, workDir],
     AppendTo[$ClaudeAccessibleDirs, workDir]];
   outFile    = FileNameJoin[{workDir,
-    "claude_out_"    <> ToString[UnixTime[]] <> ".txt"}];
+    "claude_out_"    <> stamp <> ".txt"}];
   promptFile = FileNameJoin[{workDir,
-    "claude_prompt_" <> ToString[UnixTime[]] <> ".txt"}];
+    "claude_prompt_" <> stamp <> ".txt"}];
 
   If[FileExistsQ[outFile],    DeleteFile[outFile]];
   If[FileExistsQ[promptFile], DeleteFile[promptFile]];
@@ -12840,7 +12850,8 @@ iClaudeQueryRaw[prompt_] := Module[
    \:30c8\:30c3\:30d7\:30ec\:30d9\:30eb\:8a55\:4fa1\:3067\:306e\:307f\:4f7f\:7528\:3002ScheduledTask/SocketListen \:5185\:3067\:306f
    iClaudeQueryRaw (RunProcess \:7248) \:3092\:4f7f\:3046\:3053\:3068\:3002 *)
 iClaudeQueryRawNonBlocking[prompt_, timeoutSpec_:Automatic] := Module[
-  {outFile, promptFile, batFile, proc, raw, norm, workDir, timeout, startTime},
+  {outFile, promptFile, batFile, proc, raw, norm, workDir, timeout, startTime,
+   stamp = iClaudeFileStamp[]},
   timeout = timeoutSpec;
   If[timeout === Automatic || !NumericQ[timeout], timeout = $ClaudeTimeout];
   If[!NumericQ[timeout], timeout = 600];
@@ -12855,9 +12866,9 @@ iClaudeQueryRawNonBlocking[prompt_, timeoutSpec_:Automatic] := Module[
      !MemberQ[$ClaudeAccessibleDirs, workDir],
     AppendTo[$ClaudeAccessibleDirs, workDir]];
   outFile    = FileNameJoin[{workDir,
-    "claude_out_"    <> ToString[UnixTime[]] <> ".txt"}];
+    "claude_out_"    <> stamp <> ".txt"}];
   promptFile = FileNameJoin[{workDir,
-    "claude_prompt_" <> ToString[UnixTime[]] <> ".txt"}];
+    "claude_prompt_" <> stamp <> ".txt"}];
   If[FileExistsQ[outFile],    DeleteFile[outFile]];
   If[FileExistsQ[promptFile], DeleteFile[promptFile]];
 
@@ -13834,6 +13845,156 @@ $iZAIChatCompletionsURL = "https://api.z.ai/api/paas/v4/chat/completions";
    ============================================================ *)
 $iKimiChatCompletionsURL = "https://api.moonshot.ai/v1/chat/completions";
 
+(* ============================================================
+   モデルごとの呼び出しプロファイル (2026-12-27)
+
+   同じ OpenAI 互換の API でも、モデルごとに流儀が違う。推奨のサンプリング値、思考の深さの伝え方 (API の引数か、
+   system 文の決まり文句か)、前の往復の思考を履歴に残してよいか。以前は Qwen の流儀を各経路に直接書いていたので、
+   ほかのモデルにも Qwen 用の値が送られていた。違いは表 1 つにまとめ、送る直前に iModelCallApply が 1 か所で当てる。
+
+   呼び出し側は、段を標準の語彙 (none | minimal | low | medium | high | xhigh) で持ったままでよい。会話 (messages) も
+   そのまま保持し、送る本文だけを書き換える。表に無いモデルでは iModelCallApply は本文を変えない (今までどおり)。
+
+   項目:
+     "Sampling"          送るサンプリング値。本文に既にある値 (呼び出しの指定・所有者の温度の表) は上書きしない。
+                         None = 今までどおり ($ClaudeLMStudioModelTemperatures と $ClaudeLMStudioSamplingParams)
+     "Effort"            "Channel" -> "Parameter" (API の引数で送る) | "SystemText" (先頭の system 文に "Text" を書く)。
+                         SystemText のとき "Levels" が段を数に写し、"Default" がパレットの指定が無いときの段、
+                         "CanDisable" -> False は思考を切れないモデル (パレットの Effort に Off を出さない)
+     "HistoryReasoning"  "Keep" = 前の往復の reasoning_content を履歴に残す | "Drop" = 送る本文から外す
+
+   Muse Glimmer 1.5 の値の根拠 (2026-12-27、LM Studio 0.4.29 で確認):
+   - temperature 1.0 / top_p 0.95 / top_k 64 は公式の推奨値。min_p と repeat_penalty は公式の推奨に無い (= 使わない) が、
+     LM Studio は指定が無いと 0.05 と 1.1 を使う (同じ種で比べて確認) ので、効かない値 0 と 1.0 を明示する。
+   - LM Studio は reasoning_effort・reasoning・chat_template_kwargs をこのモデルのテンプレートに渡さず、いつも最も深い 512 で
+     考える (1 応答に 6 分かかった)。テンプレートは、先頭の system 文に "Reasoning strength: N." があればその値を使う。
+     N は公式の対応表 (low 8 / medium 32 / high 256 / xhigh 512)。0 と書いても考えるので、8 が下限。
+   - 履歴に reasoning_content を入れると、LM Studio が制御用の記号ごと本文に混ぜ、テンプレートがそれを普通の文字に崩す
+     (モデルには壊れた発言が見える)。外せば正しい形になる。Qwen は逆に、外すと同じツールを呼び直す。
+   ============================================================ *)
+ClaudeCode`$ClaudeModelCallProfiles::usage =
+  "$ClaudeModelCallProfiles は、モデルごとの呼び出し方 (サンプリング値・思考の深さの伝え方・履歴の扱い) を所有者が上書きする表 (Association、既定は空)。\n" <>
+  "キーはモデル ID か、\"*\" を含むワイルドカード。値は組み込みのプロファイルに重ねる項目だけを書く。None なら組み込みのプロファイルを使わない。\n" <>
+  "例: $ClaudeModelCallProfiles[\"*muse-glimmer*\"] = <|\"Effort\" -> <|\"Default\" -> \"high\"|>|>\n" <>
+  "いま何が送られるかは ClaudeModelCallProfile[model] で見る。";
+ClaudeCode`ClaudeModelCallProfile::usage =
+  "ClaudeModelCallProfile[model] は、ローカルのモデル model に実際に送る設定 (サンプリング値・思考の段と文面・履歴の扱い) を返す。model は ID の文字列か {provider, model} / {provider, model, url}。";
+If[! AssociationQ[ClaudeCode`$ClaudeModelCallProfiles], ClaudeCode`$ClaudeModelCallProfiles = <||>];
+
+$iModelCallProfileDefault = <|
+  "Sampling" -> None,
+  "Effort" -> <|"Channel" -> "Parameter"|>,
+  "HistoryReasoning" -> "Keep"|>;
+$iModelCallProfileBuiltin = <|
+  "*muse-glimmer*" -> <|
+    "Sampling" -> <|"temperature" -> 1.0, "top_p" -> 0.95, "top_k" -> 64, "min_p" -> 0.0, "repeat_penalty" -> 1.0|>,
+    "Effort" -> <|"Channel" -> "SystemText", "Text" -> "Reasoning strength: `1`.",
+      "Levels" -> <|"none" -> 8, "minimal" -> 8, "low" -> 8, "medium" -> 32, "high" -> 256, "xhigh" -> 512|>,
+      "Default" -> "medium", "CanDisable" -> False|>,
+    "HistoryReasoning" -> "Drop"|>|>;
+
+(* モデル ID をキーにした表から、当たるキーを返す (無ければ None)。完全一致 (生の ID / 正規化した ID) が先、次に "*" を
+   含むキー。"*" の無いキーはパターンとして扱わない ("@" などが文字列パターンの記号なので) *)
+iModelTableKey[tbl_Association, model_String] :=
+  Module[{keys = Select[Keys[tbl], StringQ], raw = ToLowerCase[StringTrim[model]], norm = iNormalizeLMStudioModelId[model], hit},
+    hit = SelectFirst[keys, With[{k = ToLowerCase[StringTrim[#]]}, k === raw || k === norm] &, None];
+    If[hit =!= None, Return[hit, Module]];
+    SelectFirst[keys,
+      StringContainsQ[#, "*"] &&
+        (StringMatchQ[raw, #, IgnoreCase -> True] || StringMatchQ[norm, #, IgnoreCase -> True]) &,
+      None]];
+iModelTableKey[___] := None;
+
+(* 中の Association (Sampling・Effort) は項目ごとに重ねる *)
+iModelCallProfileMerge[a_Association, b_Association] :=
+  Merge[{a, b}, If[Length[#] === 2 && AllTrue[#, AssociationQ], Join @@ #, Last[#]] &];
+iModelCallProfileMerge[a_, _] := a;
+
+iModelCallProfile[model_String] :=
+  Module[{prof = $iModelCallProfileDefault, own = ClaudeCode`$ClaudeModelCallProfiles, k},
+    k = iModelTableKey[own, model];
+    own = If[k === None, <||>, own[k]];
+    If[own === None, Return[prof, Module]];
+    k = iModelTableKey[$iModelCallProfileBuiltin, model];
+    If[k =!= None, prof = iModelCallProfileMerge[prof, $iModelCallProfileBuiltin[k]]];
+    iModelCallProfileMerge[prof, own]];
+iModelCallProfile[___] := $iModelCallProfileDefault;
+
+iModelEffortSpec[prof_Association] := Replace[Lookup[prof, "Effort", <||>], Except[_Association] -> <||>];
+iModelEffortBySystemTextQ[prof_Association] :=
+  With[{e = iModelEffortSpec[prof]},
+    Lookup[e, "Channel", "Parameter"] === "SystemText" && StringQ[Lookup[e, "Text", None]] && AssociationQ[Lookup[e, "Levels", None]]];
+(* 思考を切れるモデルか。パレットの Effort に Off を出すかどうかに使う *)
+iModelThinkingOffQ[model_] := Lookup[iModelEffortSpec[iModelCallProfile[model]], "CanDisable", True] =!= False;
+
+(* パレットの語彙 (off / max) と API の語彙を、標準の語彙に揃える。知らない値と "on" は None *)
+iModelEffortCanonical[v_] :=
+  If[StringQ[v] && ToLowerCase[StringTrim[v]] === "max", "xhigh", iToolLoopNormalizeEffort[v]];
+
+(* 送る段 (標準の語彙)。None = 段を送らない。requested は呼び出しの指定: 文字列 | None (送らない) | Automatic。
+   優先順は今までと同じ: 呼び出しの指定 > $ClaudeLMStudioReasoning > パレットの Effort (モデル別の表) > プロファイルの既定 *)
+iModelCallEffort[model_, prof_Association, requested_] :=
+  Module[{cand},
+    If[requested === None || (requested === Automatic && $ClaudeLMStudioReasoning === None), Return[None, Module]];
+    cand = iModelEffortCanonical /@ {requested, $ClaudeLMStudioReasoning, iLMStudioModelEffort[model],
+      Lookup[iModelEffortSpec[prof], "Default", None]};
+    SelectFirst[cand, StringQ, None]];
+
+(* その段を伝える system 文の 1 行。書かないときは None *)
+iModelEffortText[prof_Association, effort_] :=
+  With[{e = iModelEffortSpec[prof]},
+    With[{n = Lookup[Lookup[e, "Levels", <||>], effort, None]},
+      If[StringQ[effort] && NumericQ[n], StringReplace[e["Text"], "`1`" -> ToString[n]], None]]];
+iModelEffortPrepend[text_String, line_String] :=
+  Which[StringTrim[text] === "", line, StringStartsQ[text, line], text, True, line <> "\n\n" <> text];
+iModelEffortPrepend[_, line_String] := line;
+
+(* 思考の段を先頭の system の発言に書く (無ければ作る) *)
+iModelEffortIntoMessages[msgs_List, line_String] :=
+  If[msgs =!= {} && AssociationQ[First[msgs]] && Lookup[First[msgs], "role", ""] === "system" &&
+      StringQ[Lookup[First[msgs], "content", None]],
+    Prepend[Rest[msgs], Append[First[msgs], "content" -> iModelEffortPrepend[First[msgs]["content"], line]]],
+    Prepend[msgs, <|"role" -> "system", "content" -> line|>]];
+iModelDropHistoryReasoning[msgs_List] :=
+  Map[If[AssociationQ[#] && Lookup[#, "role", ""] === "assistant", KeyDrop[#, {"reasoning_content", "reasoning"}], #] &, msgs];
+
+(* 送る値。所有者の温度の表が None (送らない) のモデルには temperature を足さない *)
+iModelCallSampling[model_, prof_Association] :=
+  With[{sp = Lookup[prof, "Sampling", None]},
+    If[! AssociationQ[sp], <||>,
+      If[iLMStudioModelTemperature[model] === None, KeyDrop[#, "temperature"], #] & @ Select[sp, NumericQ]]];
+
+(* 送る本文 (/v1/chat/completions の "messages" か、/api/v1/chat の "input") に、モデルの流儀を当てる *)
+iModelCallApply[body_Association, effort_:Automatic] :=
+  Module[{model = Lookup[body, "model", ""], prof, out = body, line},
+    prof = iModelCallProfile[model];
+    out = Join[out, KeyDrop[iModelCallSampling[model, prof], Keys[out]]];
+    If[Lookup[prof, "HistoryReasoning", "Keep"] === "Drop" && ListQ[Lookup[out, "messages", None]],
+      out["messages"] = iModelDropHistoryReasoning[out["messages"]]];
+    If[! iModelEffortBySystemTextQ[prof], Return[out, Module]];
+    (* 引数では効かないモデル: 引数は外し、system 文で伝える *)
+    out = KeyDrop[out, {"reasoning_effort", "reasoning"}];
+    line = iModelEffortText[prof, iModelCallEffort[model, prof, effort]];
+    If[! StringQ[line], Return[out, Module]];
+    If[ListQ[Lookup[out, "messages", None]],
+      out["messages"] = iModelEffortIntoMessages[out["messages"], line],
+      out["system_prompt"] = iModelEffortPrepend[Lookup[out, "system_prompt", ""], line]];
+    out];
+iModelCallApply[x_, ___] := x;
+
+ClaudeCode`ClaudeModelCallProfile[{_, model_String, ___}] := ClaudeCode`ClaudeModelCallProfile[model];
+ClaudeCode`ClaudeModelCallProfile[model_String] :=
+  Module[{prof = iModelCallProfile[model], effort, temp = iResolveLMStudioTemperature[model, Automatic]},
+    effort = If[iModelEffortBySystemTextQ[prof], iModelCallEffort[model, prof, Automatic], iLMStudioModelEffort[model]];
+    <|"Model" -> model,
+      "Sampling" -> Join[iModelCallSampling[model, prof], If[NumericQ[temp], <|"temperature" -> temp|>, <||>]],
+      "Effort" -> effort,
+      "EffortChannel" -> Lookup[iModelEffortSpec[prof], "Channel", "Parameter"],
+      "EffortText" -> If[iModelEffortBySystemTextQ[prof], iModelEffortText[prof, effort], None],
+      "ThinkingOff" -> iModelThinkingOffQ[model],
+      "HistoryReasoning" -> Lookup[prof, "HistoryReasoning", "Keep"],
+      "MaxTokens" -> iToolLoopMaxTokens[]|>];
+
 (* ------------------------------------------------------------
    OpenAI \:4e92\:63db chat/completions \:306e\:9001\:4fe1\:672c\:6587\:3092\:751f\:6210\:3059\:308b\:3002
    JSON \:3092\:6587\:5b57\:5217\:9023\:7d50\:3067\:7d44\:307f\:7acb\:3066\:305a\:3001Association \:304b\:3089\:76f4\:63a5
@@ -13852,12 +14013,13 @@ iOpenAIChatBodyBytes[model_String, prompt_String, temperature_,
     reasoningEffort_:None] :=
   Quiet @ Check[
     ExportByteArray[
-      Join[
+      iModelCallApply[Join[
         <|"model" -> model,
           "messages" -> {<|"role" -> "user", "content" -> prompt|>}|>,
         If[NumericQ[temperature], <|"temperature" -> N[temperature]|>, <||>],
         If[StringQ[reasoningEffort] && reasoningEffort =!= "",
           <|"reasoning_effort" -> reasoningEffort|>, <||>]],
+        If[StringQ[reasoningEffort] && reasoningEffort =!= "", reasoningEffort, Automatic]],
       "RawJSON", "Compact" -> True],
     $Failed];
 (* 2026-09-05: content ブロック配列版 (vision 入力)。
@@ -13867,12 +14029,13 @@ iOpenAIChatBodyBytes[model_String, content_List, temperature_,
     reasoningEffort_:None] :=
   Quiet @ Check[
     ExportByteArray[
-      Join[
+      iModelCallApply[Join[
         <|"model" -> model,
           "messages" -> {<|"role" -> "user", "content" -> content|>}|>,
         If[NumericQ[temperature], <|"temperature" -> N[temperature]|>, <||>],
         If[StringQ[reasoningEffort] && reasoningEffort =!= "",
           <|"reasoning_effort" -> reasoningEffort|>, <||>]],
+        If[StringQ[reasoningEffort] && reasoningEffort =!= "", reasoningEffort, Automatic]],
       "RawJSON", "Compact" -> True],
     $Failed];
 
@@ -13948,13 +14111,24 @@ If[! IntegerQ[ClaudeCode`$ClaudeLocalToolLoopMaxCompletionTokens],
 If[! ValueQ[ClaudeCode`$ClaudeLocalToolLoopReasoningEffort],
   ClaudeCode`$ClaudeLocalToolLoopReasoningEffort = Automatic];
 ClaudeCode`$ClaudeLocalToolLoopMaxCompletionTokens::usage =
-  "$ClaudeLocalToolLoopMaxCompletionTokens (8192) is the max_tokens sent with every client-side tool-loop round (thinking tokens count). None disables the cap.";
+  "$ClaudeLocalToolLoopMaxCompletionTokens (8192) is the output cap sent with every client-side tool-loop round (thinking tokens count): as max_completion_tokens to api.openai.com, as max_tokens elsewhere. None disables the cap.";
 ClaudeCode`$ClaudeLocalToolLoopReasoningEffort::usage =
   "$ClaudeLocalToolLoopReasoningEffort: Automatic (resolve per provider: lmstudio palette private effort \"off\" -> \"none\", else iResolveLMStudioReasoning; freetoken -> iResolveFreeTokenReasoning), None (never send), or a string such as \"none\" forced on every loop round.";
 
 iToolLoopMaxTokens[] :=
   With[{n = ClaudeCode`$ClaudeLocalToolLoopMaxCompletionTokens},
     If[IntegerQ[n] && n > 0, n, None]];
+
+(* 2026-12-23: OpenAI's own endpoint rejects "max_tokens" on its reasoning
+   models (HTTP 400 "Unsupported parameter: 'max_tokens' is not supported with
+   this model. Use 'max_completion_tokens' instead.", gpt-6.3-astra,
+   2026-12-20). The cap goes under that name only to api.openai.com; local
+   OpenAI-compatible servers, z.ai and Kimi keep "max_tokens". Decided by the
+   endpoint host, not by the model id. *)
+iToolLoopTokenLimitKey[url_String] :=
+  If[ToLowerCase[ToString[Quiet @ URLParse[url, "Domain"]]] === "api.openai.com",
+    "max_completion_tokens", "max_tokens"];
+iToolLoopTokenLimitKey[_] := "max_tokens";
 
 iToolLoopBaseURL[url_String] :=
   StringReplace[url, RegularExpression["/v1/chat/completions/?$"] -> ""];
@@ -13975,7 +14149,16 @@ iToolLoopNormalizeEffort[v_] :=
 
 iToolLoopResolveReasoning[provider_, model_, url_, given_] :=
   Module[{p = ToLowerCase[ToString[provider]],
-          setting = ClaudeCode`$ClaudeLocalToolLoopReasoningEffort},
+          setting = ClaudeCode`$ClaudeLocalToolLoopReasoningEffort,
+          prof = iModelCallProfile[model]},
+    (* 2026-12-27: 段を system 文で受けるモデルは、サーバの申告 (capabilities) を見ずに決める。値は標準の語彙のまま持ち、
+       送る直前に iModelCallApply が文にする *)
+    If[iModelEffortBySystemTextQ[prof],
+      Return[iModelCallEffort[model, prof, Which[
+        StringQ[given] && given =!= "", given,
+        StringQ[setting] && setting =!= "", setting,
+        setting === None, None,
+        True, Automatic]], Module]];
     iToolLoopNormalizeEffort @ Which[
       StringQ[given] && given =!= "", given,
       StringQ[setting] && setting =!= "", setting,
@@ -14029,7 +14212,7 @@ iToolLoopThinkingExhaustedMessage[] :=
    ============================================================ *)
 (* public symbols (fully qualified: the package export list is not touched) *)
 ClaudeCode`$ClaudeCloudToolLoop::usage =
-  "$ClaudeCloudToolLoop controls the directives-on-demand tool loop for OpenAI-compatible cloud providers (openai / zai / kimi): Automatic (default; on when SourceVault is loaded), True, or False. Only the tools in $ClaudeCloudToolLoopTools are exposed and executable; SourceVault data tools never reach a cloud model.";
+  "$ClaudeCloudToolLoop controls the directives-on-demand tool loop for OpenAI-compatible cloud providers (openai / zai / kimi): Automatic (default; on for zai / kimi when SourceVault is loaded, off for openai because its Chat Completions endpoint rejects function tools on reasoning models), True (on for all three, openai included), or False. Only the tools in $ClaudeCloudToolLoopTools are exposed and executable; SourceVault data tools never reach a cloud model.";
 ClaudeCode`$ClaudeCloudToolLoopTools::usage =
   "$ClaudeCloudToolLoopTools is the list of SourceVault MCP tool names a cloud model may call through the client-side tool loop (default {\"sourcevault_directives\", \"sourcevault_directive_body\"}, both PrivacyLevel 0.0).";
 ClaudeCode`ClaudeEffectiveDirectiveLevel::usage =
@@ -15257,13 +15440,23 @@ iToolLoopPrivateStageNotice[_] := "";
 iCloudOAIProviderQ[p_] :=
   StringQ[p] && MemberQ[{"openai", "zai", "kimi"}, ToLowerCase[p]];
 
+(* 2026-12-23: Automatic leaves openai out. OpenAI's Chat Completions rejects
+   function tools on its reasoning models unless reasoning_effort is "none"
+   (HTTP 400 "On this model, function tools conflict with the default
+   'reasoning_effort' in Chat Completions", gpt-6.3-astra, which does not
+   accept "none"). openai then goes through the plain request path
+   (iQueryOpenAIAPI / PS1) and the directive projection inlines the rules
+   (iDirectiveToolAccessQ is False). $ClaudeCloudToolLoop = True still forces
+   the loop on for openai. *)
 iCloudToolLoopEnabledQ[prov_] :=
   Module[{p = If[StringQ[prov], ToLowerCase[prov], ""], flag = ClaudeCode`$ClaudeCloudToolLoop},
     Which[
       flag === False, False,
       ! iCloudOAIProviderQ[p], False,
       iCloudToolLoopTools[] === {}, False,
-      TrueQ[flag] || flag === Automatic, True,
+      TrueQ[flag], True,
+      flag === Automatic && p === "openai", False,
+      flag === Automatic, True,
       True, False]];
 
 (* the OpenAI tools subset a cloud model may see *)
@@ -15339,7 +15532,8 @@ iToolLoopFormatViolationMessage[] :=
 iToolLoopToolCallTextQ[content_] :=
   StringQ[content] &&
   StringContainsQ[content, "<tool_call>" | "<function=" | "</function>" |
-    "<invoke " | "</invoke>"];
+    "<invoke " | "</invoke>" |
+    "<atem:function_calls" | "<atem:invoke"];   (* Muse Glimmer の書式 *)
 (* ツール結果が無益か: ERROR / 0 件 / 空。 *)
 iToolLoopUselessResultQ[text_] :=
   ! StringQ[text] || StringTrim[text] === "" ||
@@ -15441,17 +15635,22 @@ iLocalToolLoopTrim[_, t_] := t;
 
 (* tool_call 1 件を実行。SourceVault の外のツール名は明示エラーを返す
    (握り潰すとモデルが同じ呼び出しを繰り返して収束しない)。 *)
+iToolLoopCallArgs[call_Association] := With[{argStr = Lookup[Lookup[call, "function", <||>], "arguments", "{}"]},
+  Which[
+    AssociationQ[argStr], argStr,
+    StringQ[argStr],
+      With[{a = Quiet @ Check[Developer`ReadRawJSONString[argStr], $Failed]},
+        If[AssociationQ[a], a, <||>]],
+    True, <||>]];
+iToolLoopCallArgs[_] := <||>;
+iToolLoopCallName[call_] := ToString @ Lookup[
+  Replace[Lookup[If[AssociationQ[call], call, <||>], "function", <||>], Except[_Association] -> <||>], "name", "?"];
+iToolLoopModelPrincipal[name_String] := <|"Kind" -> "Model", "Channel" -> "claudecode:toolloop", "Tool" -> name, "Ticket" -> Missing[]|>;
 iExecSourceVaultToolCall[call_Association] :=
-  Module[{fn, name, argStr, args, res, rep = None, hw, out},
+  Module[{fn, name, args, res, rep = None, hw, out},
     fn = Lookup[call, "function", <||>];
     name = ToString @ Lookup[fn, "name", ""];
-    argStr = Lookup[fn, "arguments", "{}"];
-    args = Which[
-      AssociationQ[argStr], argStr,
-      StringQ[argStr],
-        With[{a = Quiet @ Check[Developer`ReadRawJSONString[argStr], $Failed]},
-          If[AssociationQ[a], a, <||>]],
-      True, <||>];
+    args = iToolLoopCallArgs[call];
     If[! MemberQ[Lookup[#["function"], "name", ""] & /@ iSourceVaultOpenAITools[],
         name],
       Return["ERROR: unknown tool " <> name]];
@@ -15470,8 +15669,7 @@ iExecSourceVaultToolCall[call_Association] :=
        model's hand, so the SourceVault dispatcher sees Kind Model (it rebinds to MCP only when
        nothing is bound). Not bound anywhere else in claudecode. *)
     res = Quiet @ Check[
-      Block[{SourceVault`$SourceVaultPrincipal = <|"Kind" -> "Model", "Channel" -> "claudecode:toolloop",
-          "Tool" -> name, "Ticket" -> Missing[]|>,
+      Block[{SourceVault`$SourceVaultPrincipal = iToolLoopModelPrincipal[name],
           (* W1: MCP の返し口 (この呼び出しがモデルに渡した中身の PL) *)
           SourceVault`$SourceVaultMCPCallReport = <||>},
         With[{o = SourceVault`SourceVaultMCPCallTool[name, args]},
@@ -15515,13 +15713,17 @@ iToolLoopSafeExec[call_] :=
         Check[
           Catch[iExecSourceVaultToolCall[call], _,
             Function[{v, t},
-              guard = "throw";
-              "ERROR: tool failed (throw " <> ToString[t] <> ")"]],
+              (* 2026-12-24: 通信・本文抽出の待ち (webingest の iWebDeferLeaf)。失敗ではなく、済んだら呼び直す *)
+              If[t === "SourceVaultWebDeferred" && AssociationQ[v] && AssociationQ[SourceVault`WebIngestPrivate`$iWebDeferred],
+                iToolLoopDeferredCall[v],
+                guard = "throw";
+                "ERROR: tool failed (throw " <> ToString[t] <> ")"]]],
           (guard = "message"; "ERROR: tool failed")],
         secs,
         (guard = "timeout";
          "ERROR: tool timeout (" <> ToString[Round[secs]] <> "s): " <> name)],
       (guard = "abort"; "ERROR: tool aborted: " <> name)];
+    If[MatchQ[r, iToolLoopDeferredCall[_Association]], Return[r, Module]];
     If[! StringQ[r],
       guard = "nonstring";
       r = "ERROR: tool returned " <> ToString[Head[r]]];
@@ -15546,7 +15748,8 @@ iLocalToolLoopRound[apiKey_String, model_String, url_String,
     If[StringQ[reasoningEffort] && reasoningEffort =!= "",
       body = Join[body, <|"reasoning_effort" -> reasoningEffort|>]];
     If[IntegerQ[iToolLoopMaxTokens[]],
-      body = Join[body, <|"max_tokens" -> iToolLoopMaxTokens[]|>]];
+      body = Join[body, <|iToolLoopTokenLimitKey[url] -> iToolLoopMaxTokens[]|>]];
+    body = iModelCallApply[body, reasoningEffort];   (* モデルごとの流儀 (呼び出しプロファイル) *)
     bodyBytes = Quiet @ Check[
       ExportByteArray[body, "JSON", "Compact" -> True], $Failed];
     If[! ByteArrayQ[bodyBytes], Return[$Failed]];
@@ -16048,7 +16251,8 @@ iToolLoopSubmitRound[id_String] :=
     If[StringQ[job["reasoningEffort"]] && job["reasoningEffort"] =!= "",
       body = Join[body, <|"reasoning_effort" -> job["reasoningEffort"]|>]];
     If[IntegerQ[iToolLoopMaxTokens[]],
-      body = Join[body, <|"max_tokens" -> iToolLoopMaxTokens[]|>]];
+      body = Join[body, <|iToolLoopTokenLimitKey[job["url"]] -> iToolLoopMaxTokens[]|>]];
+    body = iModelCallApply[body, job["reasoningEffort"]];   (* モデルごとの流儀 (同期版と同じ) *)
     bodyBytes = Quiet @ Check[
       ExportByteArray[body, "JSON", "Compact" -> True], $Failed];
     If[! ByteArrayQ[bodyBytes],
@@ -16094,7 +16298,10 @@ iToolLoopBodyUTF8[a_] :=
    ジョブを Failed にする (監視側 iFallbackToolLoopWatch が即座に次候補へ進む)。 *)
 (* Inc2: 非同期の 1 往復は job の SessionKey / prompt / tool calls を Block で見せてから本体へ (iToolLoopOnBodyCoreBody)。
    本体がツールを実行して積んだ ToolCalls / DeclaredInputs は job に書き戻す (次の往復の LLMCall が運ぶ) *)
-iToolLoopOnBodyCore[id_String, a_] :=
+iToolLoopOnBodyCore[id_String, a_] := iToolLoopWithJob[id, iToolLoopOnBodyCoreBody[id, a]];
+(* 2026-12-24: 応答を受けたときの処理と、その後にツールを 1 件ずつ進める tick (iToolLoopToolTick) が同じ枠を使う *)
+SetAttributes[iToolLoopWithJob, HoldRest];
+iToolLoopWithJob[id_String, body_] :=
   Module[{job = Lookup[$iToolLoopJobs, id, None], r},
     If[! AssociationQ[job], Return[Null]];
     Block[{SourceVault`$SourceVaultProvSessionKey = Lookup[job, "provSessionKey", iClaudeProvSessionKey[]],
@@ -16106,7 +16313,7 @@ iToolLoopOnBodyCore[id_String, a_] :=
            $iClaudeProvDeclaredInputs = Lookup[job, "provDeclared", {}],
            (* W1: job の会話の高水位を関所に見せる (ツールの実行で上がった分は job に書き戻す) *)
            SourceVault`$SourceVaultWebGuardSession = Lookup[job, "session", None]},
-      r = iToolLoopOnBodyCoreBody[id, a];
+      r = body;
       (* V10: 調べる係の往復が失敗で終わっても (応答が読めない・思考だけで上限に達した・空の応答など)、依頼そのものは失敗にしない。
          本体の状態を戻し、「調べられなかった」ことを伝えて本体の往復を続ける *)
       If[KeyExistsQ[$iToolLoopJobs, id] && Lookup[$iToolLoopJobs[id], "phase", "main"] === "research" &&
@@ -16213,35 +16420,50 @@ iToolLoopOnBodyCoreBody[id_String, a_] :=
       $iToolLoopJobs[id, "status"] = "Done";
       Return[Null]];
     (* assistant の tool_calls をそのまま履歴へ積む (同期版と同じ規則:
-       reasoning_content を剥がすと同じツールを再呼び出しして収束しない) *)
+       reasoning_content を剥がすと同じツールを再呼び出しして収束しない)。
+       残すと壊れるモデルでは、送る直前に iModelCallApply が外す ("HistoryReasoning" -> "Drop") *)
     $iToolLoopJobs[id, "messages"] = Append[job["messages"], msg];
-    (* 2026-09-08: the job's allowlist (cloud = directive tools only) is
-       enforced while the calls execute *)
-    Block[{$iToolLoopAllowedTools = Lookup[job, "allowedTools", None],
-           $iToolLoopSanitizePaths = iCloudOAIProviderQ[Lookup[job, "provider", ""]]},
-    Scan[
-      Function[c,
-        Module[{sig = iToolLoopCallSignature[c], name, res},
-          name = ToString @ Lookup[Lookup[c, "function", <||>], "name", "?"];
-          (* 同一呼び出しは実行せず重複と告げる (同じ検索の連打を止める) *)
-          If[MemberQ[Lookup[$iToolLoopJobs[id], "sigs", {}], sig],
-            res = iToolLoopDuplicateResult[name];
-            Quiet @ iClaudeFreezeLog["toolloop-duplicate-call", id <> " | " <> name],
-            $iToolLoopJobs[id, "sigs"] =
-              Append[Lookup[$iToolLoopJobs[id], "sigs", {}], sig];
-            res = iToolLoopSafeExec[c]];
-          $iToolLoopJobs[id, "useless"] =
-            If[iToolLoopUselessResultQ[res],
-              Lookup[$iToolLoopJobs[id], "useless", 0] + 1, 0];
-          (* V6: 同じツールの失敗が 3 回続いたら、結果に 1 回だけ書き添える *)
-          With[{fs = iToolLoopFailStreak[Replace[Lookup[$iToolLoopJobs[id], "toolFails", <||>], Except[_Association] -> <||>], name, res]},
-            $iToolLoopJobs[id, "toolFails"] = First[fs]; res = Last[fs]];
-          $iToolLoopJobs[id, "messages"] = Append[
-            $iToolLoopJobs[id, "messages"],
-            <|"role" -> "tool",
-              "tool_call_id" -> ToString @ Lookup[c, "id", ""],
-              "content" -> res|>]]],
-      Select[calls, AssociationQ]]];
+    calls = Select[calls, AssociationQ];
+    (* 2026-12-24: FE のカーネルでは、ツールを 1 件ずつ別の tick で進め、時間のかかる部分は作業用カーネルと非同期の通信に出す
+       (iToolLoopToolStep)。1 応答で 3 件呼ばれて 80 秒 FE が固まったため。headless では今までどおり続けて実行する *)
+    If[TrueQ[Lookup[job, "background", False]],
+      $iToolLoopJobs[id, "pendingCalls"] = calls;
+      $iToolLoopJobs[id, "toolWait"] = None;
+      iToolLoopToolStep[id];
+      Return[Null]];
+    Scan[iToolLoopRunOneCall[id, #] &, calls];
+    iToolLoopAfterCalls[id]];
+
+(* ツール 1 件を実行して、結果を job の履歴に積む。通信・本文抽出の待ちに来たら、積まずに iToolLoopDeferredCall[待つもの] を返す *)
+iToolLoopRunOneCall[id_String, c_Association] :=
+  Module[{job = $iToolLoopJobs[id], sig = iToolLoopCallSignature[c], name = iToolLoopCallName[c], res},
+    (* 同一呼び出しは実行せず重複と告げる (同じ検索の連打を止める) *)
+    If[MemberQ[Lookup[job, "sigs", {}], sig],
+      res = iToolLoopDuplicateResult[name];
+      Quiet @ iClaudeFreezeLog["toolloop-duplicate-call", id <> " | " <> name],
+      (* 2026-09-08: the job's allowlist (cloud = directive tools only) is
+         enforced while the calls execute *)
+      res = Block[{$iToolLoopAllowedTools = Lookup[job, "allowedTools", None],
+          $iToolLoopSanitizePaths = iCloudOAIProviderQ[Lookup[job, "provider", ""]]},
+        iToolLoopSafeExec[c]];
+      If[MatchQ[res, iToolLoopDeferredCall[_]], Return[res, Module]];
+      $iToolLoopJobs[id, "sigs"] = Append[Lookup[$iToolLoopJobs[id], "sigs", {}], sig]];
+    $iToolLoopJobs[id, "useless"] =
+      If[iToolLoopUselessResultQ[res],
+        Lookup[$iToolLoopJobs[id], "useless", 0] + 1, 0];
+    (* V6: 同じツールの失敗が 3 回続いたら、結果に 1 回だけ書き添える *)
+    With[{fs = iToolLoopFailStreak[Replace[Lookup[$iToolLoopJobs[id], "toolFails", <||>], Except[_Association] -> <||>], name, res]},
+      $iToolLoopJobs[id, "toolFails"] = First[fs]; res = Last[fs]];
+    $iToolLoopJobs[id, "messages"] = Append[
+      $iToolLoopJobs[id, "messages"],
+      <|"role" -> "tool",
+        "tool_call_id" -> ToString @ Lookup[c, "id", ""],
+        "content" -> res|>];
+    res];
+
+(* この応答のツールが全部終わった後: 往復の数を進め、調べる係の要否を見て、次の往復を投げる *)
+iToolLoopAfterCalls[id_String] :=
+  Module[{job = $iToolLoopJobs[id]},
     (* W1: 次の往復の tools を決める前に、上がった高水位を job に書き戻す (iToolLoopSubmitRound が job から読む) *)
     If[AssociationQ[SourceVault`$SourceVaultWebGuardSession],
       $iToolLoopJobs[id, "session"] = SourceVault`$SourceVaultWebGuardSession];
@@ -16265,6 +16487,330 @@ iToolLoopOnBodyCoreBody[id_String, a_] :=
     iToolLoopSubmitRound[id]];
 iToolLoopOnBodyCore[___] := Null;
 iToolLoopOnBodyCoreBody[___] := Null;
+
+(* ============================================================
+   ツールの時間のかかる部分を FE のカーネルの外で行う (2026-12-24)
+
+   2026-12-24 の件: muse-glimmer が 1 応答で sourcevault_search を 3 件まとめて呼び、FE のカーネルがそれを続けて実行して
+   80 秒離れなかった (16 s + 4 s + 60 s の時間切れ)。同期の Dynamic が待たされ、「動的評価の放棄」のダイアログが出た。
+   ローカル LLM の往復は URLSubmit で非同期だが、ツールの実行は同期だった。
+
+   いまの進み方 (iToolLoopToolStep、1 tick に 1 件):
+     1. 次の呼び出しの仕事を分ける (SourceVault_mcp の iSVMCPToolPlan)。横断検索の各アダプタの検索、メール / OOPS / KB の本体は、
+        作業用のサブカーネル (iTW…) に出し、カーネルを離す。
+     2. そろったら同じツールをこのカーネルで実行する。重い部分は届いた結果を使うので、残りは release gate・検索フィルタ・
+        関所・会話の高水位・来歴の記録だけになる。判定の場所は今までと同じ。
+     3. web の検索・取得は、SearXNG や相手のサイトの応答を待つ所で一度抜け (webingest の iWebDeferLeaf)、URLSubmit で非同期に
+        取り、届いたら呼び直す。HTML の本文抽出は作業用カーネルで行う。
+     4. 終わったら次の呼び出しへ (別の tick)。全部終わったら iToolLoopAfterCalls が次の往復を投げる。
+   作業用カーネルが使えないときは、同じ仕事を 1 つずつ別の tick でこのカーネルで行う (1 つ 20 秒まで)。
+   freeze log には toolloop-tool-start / -end (ツール名・外で待った秒・このカーネルを使った秒) を残す。検索語は書かない。
+   ============================================================ *)
+ClaudeCode`$ClaudeToolLoopBackgroundTools::usage =
+  "$ClaudeToolLoopBackgroundTools はローカル LLM のツールループで、ツールの時間のかかる部分を FE のカーネルの外 (作業用のサブカーネルと非同期の通信) で行うか。Automatic (既定) = フロントエンドがあるときだけ行う、True = 常に、False = 今までどおりこのカーネルで続けて実行する。";
+If[! ValueQ[ClaudeCode`$ClaudeToolLoopBackgroundTools], ClaudeCode`$ClaudeToolLoopBackgroundTools = Automatic];
+ClaudeCode`$ClaudeToolWorkerIdleMinutes::usage =
+  "$ClaudeToolWorkerIdleMinutes は、ツールループの作業用カーネル (約 1 GB) を使い終えてから閉じるまでの分数 (既定 30)。";
+If[! NumericQ[ClaudeCode`$ClaudeToolWorkerIdleMinutes], ClaudeCode`$ClaudeToolWorkerIdleMinutes = 30];
+ClaudeCode`ClaudeToolWorkerStatus::usage = "ClaudeToolWorkerStatus[] は、ツールループの作業用カーネルの状態 <|Phase, Alive, Queue, Job, LastBoot, Recent|> を返す。";
+ClaudeCode`ClaudeToolWorkerStop::usage = "ClaudeToolWorkerStop[] は、ツールループの作業用カーネルを閉じる。次に必要になったときに起こし直す。";
+
+iToolLoopBackgroundQ[] := Switch[ClaudeCode`$ClaudeToolLoopBackgroundTools, True, True, False, False, _, TrueQ[$Notebooks] || $FrontEnd =!= Null];
+
+(* ---- 作業用カーネル ---- *)
+If[! AssociationQ[$iTW], $iTW = <|"Link" -> None, "Phase" -> "Off", "Queue" -> {}, "Job" -> None, "Task" -> None, "Recent" -> {}|>];
+$iTWBootSeconds = 90;        (* 起動と SourceVault の読み込み (実測 5〜10 秒) *)
+$iTWPollSeconds = 0.3;
+$iTWGraceSeconds = 20;       (* 中の時間制限が効かないときに、外から止めるまでの余裕 *)
+iTWExe[] := FileNameJoin[{$InstallationDirectory, If[$OperatingSystem === "Windows", "WolframKernel.exe", "Executables/WolframKernel"]}];
+iTWAliveQ[] := With[{l = $iTW["Link"]}, Head[l] === LinkObject && MemberQ[Links[], l]];
+(* 作業用カーネルに写す設定。パッケージの既定で決まるものは写さなくてよいが、試験や所有者が置き場を変えていれば同じ場所を読ませる *)
+$iTWConfigNames = {"Global`$packageDirectory", "Global`$mathematicaWork", "Global`$dropbox", "Global`$onWork", "Global`$offWork",
+  "Global`$embeddingEndpoint", "Global`$embeddingModel", "NBAccess`$NBCredentialBackend",
+  "SourceVault`$SourceVaultRoots", "SourceVault`$SourceVaultCoreRoot", "SourceVault`$SourceVaultInjectedRoots",
+  "SourceVault`$SourceVaultProvSpoolRoot", "SourceVault`$SourceVaultDiagSpoolRoot",
+  "SourceVault`$svOOPSMCPScope", "SourceVault`$svMailStructMCPScope", "SourceVault`$SourceVaultKBDefaultId",
+  "SourceVault`$SourceVaultSearXNGEndpoint", "SourceVault`$SourceVaultWebReputationDNSFilter"};
+iTWConfigValue[name_String] := If[! NameQ[name], Nothing,
+  ToExpression[name, InputForm, Function[s, If[ValueQ[s], {name, s}, Nothing], HoldFirst]]];
+iTWConfig[] := Select[iTWConfigValue /@ $iTWConfigNames, FreeQ[#, _NotebookObject | _LinkObject | _TaskObject] &];
+iTWPackageDir[] := With[{d = Quiet[Global`$packageDirectory]}, If[StringQ[d] && FileExistsQ[FileNameJoin[{d, "SourceVault.wl"}]], d,
+  With[{p = Quiet @ Check[FindFile["SourceVault.wl"], $Failed]}, If[StringQ[p], DirectoryName[ExpandFileName[p]], $Failed]]]];
+(* 作業用カーネルの最初の評価 (文字列で送る: 記号の文脈をこちらの都合で作らないため)。見張り・scheduler・診断の tick は始めさせない *)
+iTWBootCode[dir_String, eagle_] := StringJoin[
+  "$HistoryLength = 0; $CharacterEncoding = \"UTF-8\";",
+  "Global`$SourceVaultWebGuardDisableAutoWatch = True; Global`$SourceVaultDiagnosticsDisableAutoTick = True;",
+  "SourceVault`Private`$iSVDisableAutoTriggerScheduler = True;",
+  "Scan[Function[p, With[{v = Last[p]}, ToExpression[First[p], InputForm, Function[s, s = v, HoldFirst]]]], Uncompress[",
+  ToString[Compress[iTWConfig[]], InputForm], "]];",
+  "With[{d = ", ToString[dir, InputForm], ", t0 = AbsoluteTime[]},",
+  " If[FreeQ[$Path, d], AppendTo[$Path, d]]; SetDirectory[d];",
+  " Quiet[Needs[\"NBAccess`\", \"NBAccess.wl\"]]; Quiet[Needs[\"SourceVault`\", \"SourceVault.wl\"]];",
+  If[TrueQ[eagle], " Quiet[Get[\"SourceVault_eagle.wl\"]];", ""],
+  " BinarySerialize[<|\"OK\" -> (Length[DownValues[SourceVault`MCPPrivate`iSVMCPWorkerRunBytes]] > 0), \"Pid\" -> $ProcessID,",
+  "   \"Seconds\" -> Round[AbsoluteTime[] - t0, 0.1]|>]]"];
+
+iTWNote[a_Association] := ($iTW["Recent"] = With[{l = Append[$iTW["Recent"], Append[a, "At" -> DateString["ISODateTime"]]]}, Take[l, -Min[20, Length[l]]]];);
+iTWUsableQ[] := AssociationQ[$iTW] && ! (NumericQ[Lookup[$iTW, "BlockedUntil", None]] && AbsoluteTime[] < $iTW["BlockedUntil"]) &&
+  Length[DownValues[SourceVault`MCPPrivate`iSVMCPWorkerRunBytes]] > 0 && StringQ[iTWPackageDir[]] && FileExistsQ[iTWExe[]];
+
+(* 起こす (すでに起きていれば何もしない)。ここで待つのは接続だけ (0.2 秒ほど)。読み込みは iTWStep が見守る *)
+iTWEnsure[] := Module[{link, dir},
+  If[! iTWUsableQ[], Return[$Failed, Module]];
+  (* このカーネルで SourceVault を読み直していたら、作業用カーネルも起こし直す (仕事の途中なら次の機会に) *)
+  If[iTWAliveQ[] && $iTW["Job"] === None && NumericQ[SourceVault`MCPPrivate`$iSVMCPLoadedAt] &&
+      SourceVault`MCPPrivate`$iSVMCPLoadedAt > Lookup[$iTW, "BootAt", 0], iTWClose[]];
+  If[iTWAliveQ[], Return[True, Module]];
+  link = Quiet @ Check[LinkLaunch["\"" <> iTWExe[] <> "\" -subkernel -noinit -wstp"], $Failed];
+  If[Head[link] === LinkObject && Head[Quiet @ Check[LinkActivate[link], $Failed]] =!= LinkObject, Quiet[LinkClose[link]]; link = $Failed];
+  If[Head[link] =!= LinkObject,
+    $iTW["BlockedUntil"] = AbsoluteTime[] + 600; $iTW["Phase"] = "Off";
+    iTWNote[<|"Event" -> "LaunchFailed"|>]; Quiet @ iClaudeFreezeLog["toolworker-launch-failed"];
+    Return[$Failed, Module]];
+  $iTW = Join[$iTW, <|"Link" -> link, "Phase" -> "Starting", "Since" -> AbsoluteTime[], "BootAt" -> AbsoluteTime[], "Job" -> None, "Warmed" -> False|>];
+  Quiet @ iClaudeFreezeLog["toolworker-launch"];
+  iTWPollStart[];
+  True];
+
+iTWClose[] := (If[iTWAliveQ[], Quiet[LinkClose[$iTW["Link"]]]]; $iTW = Join[$iTW, <|"Link" -> None, "Phase" -> "Off", "Job" -> None|>];);
+(* 落ちた・終わらない: 今の仕事は失敗として返し、残りは次の作業用カーネルで続ける *)
+iTWDied[why_String] := Module[{job = $iTW["Job"], boot = MemberQ[{"Starting", "Booting"}, $iTW["Phase"]], q},
+  iTWClose[];
+  iTWNote[<|"Event" -> "Died", "Why" -> why, "Work" -> If[AssociationQ[job], job["Label"], None]|>];
+  Quiet @ iClaudeFreezeLog["toolworker-died", why <> If[AssociationQ[job], " | " <> job["Label"], ""]];
+  If[AssociationQ[job], iTWDeliver[job, <|"Failed" -> why|>]];
+  If[boot,
+    (* 読み込めない: 10 分は使わず、積んだ仕事は「使えない」と返す (呼び出し側が自分のカーネルで 1 つずつ行う) *)
+    $iTW["BlockedUntil"] = AbsoluteTime[] + 600;
+    q = $iTW["Queue"]; $iTW["Queue"] = {};
+    Scan[iTWDeliver[#, <|"Failed" -> "WorkerUnavailable"|>] &, q],
+    If[$iTW["Queue"] =!= {}, If[iTWEnsure[] === $Failed,
+      q = $iTW["Queue"]; $iTW["Queue"] = {}; Scan[iTWDeliver[#, <|"Failed" -> "WorkerUnavailable"|>] &, q]]]]];
+iTWDeliver[job_Association, result_] := With[{f = job["Then"]},
+  Quiet @ CheckAbort[Catch[f[result], _, Null &], Null]];
+
+iTWWorkLabel[w_Association] := ToString[Lookup[w, "Kind", "?"]] <> ":" <> ToString[Lookup[w, "Adapter", Lookup[w, "Tool", ""]]];
+(* 仕事を積む。then[結果] は、済んだとき (失敗・時間切れも) に 1 回呼ばれる。積めなければ $Failed *)
+iTWSubmit[work_Association, ctx_Association, then_, warm_ : False] := Module[{job},
+  If[iTWEnsure[] === $Failed, Return[$Failed, Module]];
+  job = <|"Bytes" -> BinarySerialize[{work, ctx}], "Label" -> iTWWorkLabel[work], "Limit" -> Lookup[work, "Limit", 60], "Then" -> then, "Warm" -> warm|>;
+  (* 温めの仕事は、実際の仕事より後 *)
+  $iTW["Queue"] = If[TrueQ[warm], If[MemberQ[Lookup[$iTW["Queue"], "Label", {}], job["Label"]], $iTW["Queue"], Append[$iTW["Queue"], job]],
+    Join[Select[$iTW["Queue"], ! TrueQ[#["Warm"]] &], {job},
+      Select[$iTW["Queue"], TrueQ[#["Warm"]] && #["Label"] =!= job["Label"] &]]];   (* 同じ種類の温めは、もう要らない *)
+  $iTW["LastUsed"] = AbsoluteTime[];
+  iTWPollStart[];
+  True];
+
+iTWPollStart[] := If[! MatchQ[$iTW["Task"], _TaskObject] || ! TrueQ[Quiet @ Check[MemberQ[Tasks[], $iTW["Task"]], False]],
+  $iTW["Task"] = Quiet @ Check[SessionSubmit[ScheduledTask[iTWPoll[], $iTWPollSeconds]], None]];
+iTWPollStop[] := (With[{t = $iTW["Task"]}, If[MatchQ[t, _TaskObject], Quiet[TaskRemove[t]]]]; $iTW["Task"] = None;);
+(* 見回り。FE には触らない (リンクの読み書きだけ)。FE への書き込みの途中に割り込んだときは、その回を見送る *)
+iTWPoll[] := If[iClaudeFETalkingQ[], Null,
+  Quiet @ CheckAbort[iTWStep[], Null];
+  If[$iTW["Queue"] === {} && $iTW["Job"] === None && ! MemberQ[{"Starting", "Booting"}, $iTW["Phase"]],
+    iTWPollStop[]; iTWIdleSchedule[]]];
+iTWIdleSchedule[] := With[{s = 60. Max[1, ClaudeCode`$ClaudeToolWorkerIdleMinutes]},
+  With[{t = Lookup[$iTW, "IdleTask", None]}, If[MatchQ[t, _TaskObject], Quiet[TaskRemove[t]]]];
+  $iTW["IdleTask"] = Quiet @ Check[SessionSubmit[ScheduledTask[iTWIdleCheck[], {s}]], None]];
+iTWIdleCheck[] := If[iTWAliveQ[] && $iTW["Job"] === None && $iTW["Queue"] === {} &&
+    AbsoluteTime[] - Lookup[$iTW, "LastUsed", 0] > 55. Max[1, ClaudeCode`$ClaudeToolWorkerIdleMinutes],
+  iTWClose[]; Quiet @ iClaudeFreezeLog["toolworker-idle-close"]];
+
+(* リンクから次の返事を読む: 値 | None (まだ) | $Failed (切れた) *)
+iTWRead[] := Module[{link = $iTW["Link"], p, out = None},
+  While[out === None && TrueQ[Quiet @ Check[LinkReadyQ[link], False]],
+    p = Quiet @ Check[LinkRead[link, Hold], $Failed];
+    out = Which[
+      p === $Failed, $Failed,
+      MatchQ[p, Hold[InputNamePacket[___]]], "InputName",
+      MatchQ[p, Hold[ReturnPacket[_ByteArray]]], First[First[p]],
+      MatchQ[p, Hold[ReturnPacket[_]]], "BadReturn",
+      True, None]];   (* TextPacket・MessagePacket などは読み捨てる *)
+  If[out === None && ! iTWAliveQ[], $Failed, out]];
+iTWStep[] := Module[{phase = $iTW["Phase"], now = AbsoluteTime[], v, job, boot},
+  If[phase === "Off", If[$iTW["Queue"] =!= {} && iTWEnsure[] === $Failed, iTWDied["LaunchFailed"]]; Return[Null, Module]];
+  If[! iTWAliveQ[], iTWDied["LinkClosed"]; Return[Null, Module]];
+  Switch[phase,
+    "Starting",
+      v = iTWRead[];
+      Which[
+        v === $Failed || now - $iTW["Since"] > $iTWBootSeconds, iTWDied["BootFailed"],
+        v === "InputName",
+          With[{code = iTWBootCode[iTWPackageDir[], Length[DownValues[SourceVault`SourceVaultEagleSearch]] > 0]},
+            LinkWrite[$iTW["Link"], Unevaluated[EvaluatePacket[ToExpression[code]]]]];
+          $iTW["Phase"] = "Booting"],
+    "Booting",
+      v = iTWRead[];
+      Which[
+        ByteArrayQ[v],
+          boot = Quiet @ Check[BinaryDeserialize[v], $Failed];
+          If[! (AssociationQ[boot] && TrueQ[boot["OK"]]), iTWDied["BootFailed"],
+            $iTW["Phase"] = "Ready"; $iTW["LastBoot"] = Append[boot, "Total" -> Round[now - $iTW["Since"], 0.1]];
+            Quiet @ iClaudeFreezeLog["toolworker-ready", ToString[$iTW["LastBoot"]["Total"]] <> "s"];
+            If[! TrueQ[$iTW["Warmed"]],
+              $iTW["Warmed"] = True;
+              Scan[iTWSubmit[#, <||>, iTWNote[<|"Event" -> "Warm", "Work" -> "-", "Result" -> KeyTake[#, {"Seconds", "Failed"}]|>] &, True] &,
+                Quiet @ Check[SourceVault`MCPPrivate`iSVMCPWarmPlan[], {}]]]],
+        v === $Failed || v === "BadReturn" || now - $iTW["Since"] > $iTWBootSeconds, iTWDied["BootFailed"]],
+    "Ready",
+      If[$iTW["Queue"] =!= {},
+        job = First[$iTW["Queue"]]; $iTW["Queue"] = Rest[$iTW["Queue"]];
+        $iTW["Job"] = Append[job, "Started" -> now]; $iTW["Phase"] = "Busy"; $iTW["LastUsed"] = now;
+        With[{b = job["Bytes"]}, LinkWrite[$iTW["Link"], Unevaluated[EvaluatePacket[SourceVault`MCPPrivate`iSVMCPWorkerRunBytes[b]]]]]],
+    "Busy",
+      job = $iTW["Job"]; v = iTWRead[];
+      Which[
+        ByteArrayQ[v],
+          $iTW["Job"] = None; $iTW["Phase"] = "Ready"; $iTW["LastUsed"] = now;
+          With[{r = Quiet @ Check[BinaryDeserialize[v], $Failed]},
+            iTWNote[<|"Event" -> "Done", "Work" -> job["Label"], "Seconds" -> Round[now - job["Started"], 0.1],
+              "Failed" -> If[AssociationQ[r], Lookup[r, "Failed", None], "Unreadable"]|>];
+            iTWDeliver[job, If[AssociationQ[r], r, <|"Failed" -> "Unreadable"|>]]],
+        v === $Failed, iTWDied["WorkerDied"],
+        v === "BadReturn", $iTW["Job"] = None; $iTW["Phase"] = "Ready"; iTWDeliver[job, <|"Failed" -> "BadReturn"|>],
+        now - job["Started"] > job["Limit"] + $iTWGraceSeconds, iTWDied["Timeout"]]];
+  Null];
+
+ClaudeCode`ClaudeToolWorkerStatus[] := <|"Phase" -> $iTW["Phase"], "Alive" -> iTWAliveQ[], "Queue" -> Lookup[$iTW["Queue"], "Label", {}],
+  "Job" -> If[AssociationQ[$iTW["Job"]], $iTW["Job"]["Label"], None], "LastBoot" -> Lookup[$iTW, "LastBoot", None], "Recent" -> $iTW["Recent"]|>;
+ClaudeCode`ClaudeToolWorkerStop[] := (iTWPollStop[]; iTWClose[];
+  With[{q = $iTW["Queue"]}, $iTW["Queue"] = {}; Scan[iTWDeliver[#, <|"Failed" -> "WorkerUnavailable"|>] &, q]]; KeyDropFrom[$iTW, "BlockedUntil"]; Null);
+
+(* ---- ツールを 1 件ずつ進める ---- *)
+(* この呼び出しのうち外に出す仕事。使えないツール・重複の呼び出し・調べる係の断りは、ここでは出さず本体に任せる *)
+iToolLoopCallPlan[id_String, c_Association] := Module[{job = $iToolLoopJobs[id], name = iToolLoopCallName[c], p},
+  If[Length[DownValues[SourceVault`MCPPrivate`iSVMCPToolPlan]] === 0 ||
+      ! MemberQ[Replace[Lookup[job, "allowedTools", {}], Except[_List] -> {}], name] ||
+      MemberQ[Lookup[job, "sigs", {}], iToolLoopCallSignature[c]] ||
+      TrueQ[Lookup[Replace[Lookup[job, "session", None], Except[_Association] -> <||>], "Researcher", False]], Return[{}, Module]];
+  p = Quiet @ Check[Block[{SourceVault`$SourceVaultPrincipal = iToolLoopModelPrincipal[name]},
+    SourceVault`MCPPrivate`iSVMCPToolPlan[name, iToolLoopCallArgs[c]]], {}];
+  If[MatchQ[p, {__Association}], p, {}]];
+iToolLoopWorkCtx[name_String] := <|"Principal" -> iToolLoopModelPrincipal[name], "SessionKey" -> SourceVault`$SourceVaultProvSessionKey|>;
+
+iToolLoopToolStep[id_String] := Module[{job, pend, c, name, w, plan, out, dt, web},
+  job = Lookup[$iToolLoopJobs, id, None];
+  If[! AssociationQ[job] || job["status"] =!= "Running", Return[Null, Module]];
+  pend = Lookup[job, "pendingCalls", None];
+  If[! ListQ[pend], Return[Null, Module]];
+  $iToolLoopJobs[id, "toolTouch"] = AbsoluteTime[];
+  If[pend === {},
+    $iToolLoopJobs[id] = KeyDrop[$iToolLoopJobs[id], {"pendingCalls", "toolWait", "toolTouch"}];
+    iToolLoopAfterCalls[id];
+    Return[Null, Module]];
+  c = First[pend]; name = iToolLoopCallName[c];
+  w = Lookup[job, "toolWait", None];
+  If[! AssociationQ[w],
+    plan = iToolLoopCallPlan[id, c];
+    w = <|"Token" -> CreateUUID[], "Since" -> AbsoluteTime[], "MainSeconds" -> 0., "Need" -> (#["Key"] & /@ plan), "Got" -> <||>, "Limits" -> 0,
+      "Web" -> <|"Guard" -> <||>, "Leaf" -> <||>|>|>;
+    $iToolLoopJobs[id, "toolWait"] = w;
+    Quiet @ iClaudeFreezeLog["toolloop-tool-start", id <> " | " <> name <> If[plan === {}, "", " | bg " <> StringRiffle[iTWWorkLabel /@ plan, ","]]];
+    If[plan =!= {}, iToolLoopStartWorks[id, w["Token"], plan, iToolLoopWorkCtx[name]]; Return[Null, Module]]];
+  If[! SubsetQ[Keys[w["Got"]], w["Need"]], Return[Null, Module]];
+  {dt, out} = AbsoluteTiming[
+    Block[{SourceVault`MCPPrivate`$iSVMCPPrefetched = w["Got"], SourceVault`WebIngestPrivate`$iWebDeferred = w["Web"]},
+      With[{r = iToolLoopRunOneCall[id, c]}, web = SourceVault`WebIngestPrivate`$iWebDeferred; r]]];
+  w["MainSeconds"] = w["MainSeconds"] + dt;
+  If[MatchQ[out, iToolLoopDeferredCall[_Association]],
+    With[{leaf = First[out]},
+      w["Web"] = web; w["Need"] = Append[w["Need"], leaf["Key"]];
+      $iToolLoopJobs[id, "toolWait"] = w;
+      iToolLoopStartLeaf[id, w["Token"], leaf, iToolLoopWorkCtx[name]]];
+    Return[Null, Module]];
+  Quiet @ iClaudeFreezeLog["toolloop-tool-end", id <> " | " <> name <> " | total " <>
+    ToString[Round[AbsoluteTime[] - w["Since"], 0.1]] <> "s, main " <> ToString[Round[w["MainSeconds"], 0.01]] <> "s"];
+  $iToolLoopJobs[id, "pendingCalls"] = Rest[pend];
+  $iToolLoopJobs[id, "toolWait"] = None;
+  iToolLoopToolTickSoon[id]];
+
+(* tick の入口 (iToolLoopOnBody と同じ囲い) *)
+iToolLoopToolTick[id_String] := If[AssociationQ[Lookup[$iToolLoopJobs, id, None]],
+  Module[{outcome},
+    outcome = Quiet @ CheckAbort[
+      Catch[Catch[iToolLoopWithJob[id, iToolLoopToolStep[id]]; iToolLoopHandlerOK, _,
+        Function[{v, t}, "tool tick throw (" <> ToString[t] <> ")"]]],
+      "tool tick aborted"];
+    If[outcome =!= iToolLoopHandlerOK, iToolLoopFailJob[id, "tool loop " <> ToString[outcome]]];
+    Null]];
+iToolLoopSoon[secs_, body_] := SessionSubmit[ScheduledTask[iClaudeWhenFEFree[body, "toolloop-tool"], {secs}]];
+SetAttributes[iToolLoopSoon, HoldRest];
+iToolLoopToolTickSoon[id_String] := If[! MatchQ[Quiet @ Check[iToolLoopSoon[0.1, iToolLoopToolTick[id]], $Failed], _TaskObject],
+  iToolLoopFailJob[id, "tool loop could not schedule its next step"]];
+
+(* 仕事の結果が届いた。古い呼び出しのもの (token 違い) は捨てる *)
+iToolLoopArrived[id_String, token_String, key_String, value_] := Module[{w = Lookup[Lookup[$iToolLoopJobs, id, <||>], "toolWait", None]},
+  If[! AssociationQ[w] || w["Token"] =!= token || KeyExistsQ[w["Got"], key], Return[Null, Module]];
+  $iToolLoopJobs[id, "toolTouch"] = AbsoluteTime[];
+  w["Got"] = Append[w["Got"], key -> value];
+  $iToolLoopJobs[id, "toolWait"] = w;
+  If[SubsetQ[Keys[w["Got"]], w["Need"]], iToolLoopToolTickSoon[id]]];
+(* 待つ所 (iWebDeferLeaf) の値として届ける *)
+iToolLoopLeafArrived[id_String, token_String, key_String, value_] := Module[{w = Lookup[Lookup[$iToolLoopJobs, id, <||>], "toolWait", None]},
+  If[AssociationQ[w] && w["Token"] === token && ! KeyExistsQ[w["Got"], key],
+    $iToolLoopJobs[id, "toolWait"] = ReplacePart[w, "Web" -> Append[w["Web"], "Leaf" -> Append[w["Web"]["Leaf"], key -> value]]];
+    iToolLoopArrived[id, token, key, <|"Leaf" -> True|>]]];
+
+iToolLoopNoteLimit[id_String, secs_] := With[{w = Lookup[Lookup[$iToolLoopJobs, id, <||>], "toolWait", None]},
+  If[AssociationQ[w], $iToolLoopJobs[id, "toolWait"] = Append[w, "Limits" -> w["Limits"] + secs]]];
+iToolLoopStartWorks[id_String, token_String, plan_List, ctx_Association] := Module[{local = {}},
+  iToolLoopNoteLimit[id, Total[Lookup[#, "Limit", 60] & /@ plan]];
+  Scan[Function[work, With[{k = work["Key"], wk = work},
+      If[iTWSubmit[work, ctx, Function[r,
+          If[AssociationQ[r] && Lookup[r, "Failed", None] === "WorkerUnavailable",
+            iToolLoopLocalWork[id, token, {wk}, ctx], iToolLoopArrived[id, token, k, r]]]] === $Failed,
+        AppendTo[local, work]]]], plan];
+  If[local =!= {}, iToolLoopLocalWork[id, token, local, ctx]]];
+(* 作業用カーネルが使えないとき: このカーネルで、1 つずつ別の tick で行う。画面が短く止まるので、理由を 1 時間に 1 回だけ伝える *)
+$iTWNoticeAt = None;
+iTWUnavailableNotice[] := If[$ClaudeLocalToolLoopVerbose =!= False && ! (NumberQ[$iTWNoticeAt] && AbsoluteTime[] - $iTWNoticeAt < 3600),
+  $iTWNoticeAt = AbsoluteTime[];
+  Print[Style["\[WarningSign] [ToolLoop] 検索用の作業用カーネルを起動できませんでした (サブカーネルの数の上限など)。このカーネルで検索するので、その間は画面の反応が遅くなります。ClaudeToolWorkerStatus[] で状態を見られます。",
+    RGBColor[0.75, 0.35, 0.]]]];
+iToolLoopLocalWork[_, _, {}, _] := Null;
+iToolLoopLocalWork[id_String, token_String, works_List, ctx_Association] := iToolLoopSoon[0.2,
+  Module[{w = First[works], r},
+    If[Lookup[Replace[Lookup[Lookup[$iToolLoopJobs, id, <||>], "toolWait", None], Except[_Association] -> <||>], "Token", None] === token,
+      iTWUnavailableNotice[];
+      r = Quiet @ Check[BinaryDeserialize[SourceVault`MCPPrivate`iSVMCPWorkerRunBytes[
+        BinarySerialize[{Append[w, "Limit" -> Min[20, Lookup[w, "Limit", 20]]], ctx}]]], <|"Failed" -> "Error"|>];
+      iToolLoopArrived[id, token, w["Key"], If[AssociationQ[r], r, <|"Failed" -> "Error"|>]];
+      iToolLoopLocalWork[id, token, Rest[works], ctx]]]];
+
+(* web の待つ所: 通信は URLSubmit、本文抽出は作業用カーネル *)
+iToolLoopStartLeaf[id_String, token_String, leaf_Association, ctx_Association] := With[{k = leaf["Key"], lim = Lookup[leaf, "Limit", 20]},
+  iToolLoopNoteLimit[id, lim];
+  Switch[leaf["Kind"],
+    "HTTP",
+      With[{t = Quiet @ Check[URLSubmit[leaf["Request"],
+          HandlerFunctions -> <|
+            "BodyReceived" -> Function[a, iToolLoopLeafArrived[id, token, k,
+              Append[KeyTake[a, {"StatusCode", "ContentType", "Headers", "BodyByteArray"}], "Deferred" -> True]]],
+            "ConnectionFailed" -> Function[a, iToolLoopLeafArrived[id, token, k, $Failed]]|>,
+          HandlerFunctionsKeys -> {"StatusCode", "ContentType", "Headers", "BodyByteArray"}], $Failed]},
+        If[Head[t] =!= TaskObject, iToolLoopSoon[0.1, iToolLoopLeafArrived[id, token, k, $Failed]],
+          (* 時間切れは自分で見る (URLSubmit の TimeConstraint は、切れたことをハンドラに知らせない) *)
+          iToolLoopSoon[lim, (Quiet[TaskRemove[t]]; iToolLoopLeafArrived[id, token, k, $TimedOut])]]],
+    "Extract",
+      With[{work = <|"Key" -> k, "Kind" -> "Extract", "Limit" -> lim, "Bytes" -> leaf["Bytes"], "ContentType" -> leaf["ContentType"], "Url" -> leaf["Url"]|>,
+          fin = Function[r, iToolLoopLeafArrived[id, token, k, If[AssociationQ[r], Lookup[r, "Value", $Failed], $Failed]]]},
+        If[iTWSubmit[work, ctx, fin] === $Failed, iToolLoopSoon[0.1, fin[SourceVault`MCPPrivate`iSVMCPWorkerRun[work, ctx]]]]],
+    _, iToolLoopSoon[0.1, iToolLoopLeafArrived[id, token, k, $Failed]]]];
+
+(* 監視側が状態を読むたびに呼ぶ: 予定より長く動きが無ければ、届いていない仕事を時間切れにして進める (tick が 1 つ失われても止まらない) *)
+iToolLoopToolKick[id_String] := Module[{job = Lookup[$iToolLoopJobs, id, None], w, touch, wait},
+  If[! AssociationQ[job] || job["status"] =!= "Running" || ! ListQ[Lookup[job, "pendingCalls", None]], Return[Null, Module]];
+  touch = Lookup[job, "toolTouch", AbsoluteTime[]]; w = Lookup[job, "toolWait", None];
+  wait = If[AssociationQ[w], w["Limits"], 0] + $iTWBootSeconds + 60;
+  If[AbsoluteTime[] - touch > wait,
+    Quiet @ iClaudeFreezeLog["toolloop-tool-kick", id];
+    $iToolLoopJobs[id, "toolTouch"] = AbsoluteTime[];
+    If[AssociationQ[w],
+      $iToolLoopJobs[id, "toolWait"] = Join[w, <|"Got" -> Join[Association[(# -> <|"Failed" -> "Timeout"|>) & /@ w["Need"]], w["Got"]],
+        "Web" -> Append[w["Web"], "Leaf" -> Join[Association[(# -> $TimedOut) & /@ w["Need"]], w["Web"]["Leaf"]]]|>]];
+    iToolLoopToolTickSoon[id]]];
+
 
 (* Running のジョブだけ Failed へ倒す (Done / 既に Failed の結果は上書きしない)。 *)
 iToolLoopFailJob[id_String, err_String] :=
@@ -16336,6 +16882,9 @@ iToolLoopStart[provider_String, model_String, prompt_String, url_String,
       "toolFails" -> <||>,
       (* V10: "main" = 本体のループ、"research" = 調べる係の段 (iResearchBeginAsync が切り替える) *)
       "phase" -> "main",
+      (* 2026-12-24: ツールの重い部分を外で行うか。始めるときに決める: 応答のハンドラの中では $FrontEnd が Null に見えることがある
+         (UsingFrontEnd で実測。同期の実行に戻って止まった) *)
+      "background" -> iToolLoopBackgroundQ[],
       "task" -> None|>;
     (* V10 (文書 12 の 3.6 節): 始めから段 2 の会話で、依頼がウェブの事実を求めているときは、先に調べる係の段から始める *)
     With[{dec = iResearchDecision[sess0, allowed]},
@@ -16343,6 +16892,11 @@ iToolLoopStart[provider_String, model_String, prompt_String, url_String,
         iResearchBeginAsync[id, "Start", sess0],
         $iToolLoopJobs[id, "session"] = iResearchMarkSkip[sess0, dec]]];
     If[iToolLoopSubmitRound[id] === $Failed, Return[$Failed]];
+    (* 2026-12-24: モデルが考えている間に、検索用の作業用カーネルを起こして索引を読ませておく *)
+    If[TrueQ[$iToolLoopJobs[id, "background"]] && MemberQ[allowed, "sourcevault_search"], Quiet @ Check[iTWEnsure[], Null];
+      (* 関所が web の宛先を記録するときに要る識別子の表 (初回だけ約 3 秒)。検索と同じ回に重ねず、いま読んでおく *)
+      If[Length[DownValues[SourceVault`SourceVaultIdentityEnsureLoaded]] > 0 && ! TrueQ[SourceVault`Private`$iSVIDLoaded],
+        iToolLoopSoon[0.5, Quiet @ Check[SourceVault`SourceVaultIdentityEnsureLoaded[], Null]]]];
     id];
 iToolLoopStart[___] := $Failed;
 
@@ -16351,6 +16905,7 @@ iToolLoopStatus[id_String] :=
     If[! AssociationQ[job],
       Return[<|"status" -> "Failed", "result" -> None,
         "error" -> "unknown tool loop job " <> id|>]];
+    iToolLoopToolKick[id];   (* 2026-12-24: ツールの tick が途切れていたら進め直す *)
     <|"status" -> job["status"], "result" -> job["result"],
       "error" -> job["error"]|>];
 iToolLoopStatus[___] :=
@@ -16726,21 +17281,8 @@ iNormalizeLMStudioModelId[x_] := x;
    ワイルドカードは "*" を含むキーのみが対象 ("@" は WL の文字列パターンで
    メタ文字なので、素の ID をパターンとして解釈させない)。 *)
 iLMStudioModelTemperature[model_String] :=
-  Module[{tbl = $ClaudeLMStudioModelTemperatures, keys, raw, norm, hit, val},
-    If[!AssociationQ[tbl] || Length[tbl] === 0, Return[Automatic]];
-    keys = Select[Keys[tbl], StringQ];
-    If[keys === {}, Return[Automatic]];
-    raw  = ToLowerCase[StringTrim[model]];
-    norm = iNormalizeLMStudioModelId[model];
-    hit = SelectFirst[keys,
-      With[{k = ToLowerCase[StringTrim[#]]}, k === raw || k === norm] &,
-      None];
-    If[hit === None,
-      hit = SelectFirst[keys,
-        StringContainsQ[#, "*"] &&
-          (StringMatchQ[raw, #, IgnoreCase -> True] ||
-           StringMatchQ[norm, #, IgnoreCase -> True]) &,
-        None]];
+  Module[{tbl = $ClaudeLMStudioModelTemperatures, hit, val},
+    hit = iModelTableKey[tbl, model];
     If[hit === None, Return[Automatic]];
     val = tbl[hit];
     Which[
@@ -16773,7 +17315,9 @@ iResolveLMStudioTemperature[model_, override_:Automatic] :=
    \:65e2\:306b bodyAssoc \:306b\:5b58\:5728\:3059\:308b\:30ad\:30fc (\:4f8b: temperature) \:306f\:4e0a\:66f8\:304d\:3057\:306a\:3044 (\:660e\:793a\:8a2d\:5b9a\:5c0a\:91cd)\:3002 *)
 iApplyLMStudioSampling[bodyAssoc_Association] :=
   Module[{out = bodyAssoc, sp, mot},
-    sp = $ClaudeLMStudioSamplingParams;
+    (* 2026-12-27: $ClaudeLMStudioSamplingParams は Qwen の推奨値。自分の推奨値を持つモデル (呼び出しプロファイルの
+       "Sampling") には足さない *)
+    sp = If[AssociationQ[iModelCallProfile[Lookup[bodyAssoc, "model", ""]]["Sampling"]], None, $ClaudeLMStudioSamplingParams];
     If[AssociationQ[sp],
       KeyValueMap[
         Function[{k, v},
@@ -16894,21 +17438,8 @@ iLMStudioEffortFallbackValue[_]        := None;
 (* \:30e2\:30c7\:30eb\:5225 effort \:8868\:3092\:5f15\:304f\:3002\:7167\:5408\:898f\:5247\:306f temperature \:8868\:3068\:5171\:901a\:3002
    \:623b\:308a\:5024: effort \:6587\:5b57\:5217 / Automatic (\:8868\:306b\:7121\:3044) *)
 iLMStudioModelEffort[model_String] :=
-  Module[{tbl = $ClaudeLMStudioModelReasoning, keys, raw, norm, hit, val},
-    If[!AssociationQ[tbl] || Length[tbl] === 0, Return[Automatic]];
-    keys = Select[Keys[tbl], StringQ];
-    If[keys === {}, Return[Automatic]];
-    raw  = ToLowerCase[StringTrim[model]];
-    norm = iNormalizeLMStudioModelId[model];
-    hit = SelectFirst[keys,
-      With[{k = ToLowerCase[StringTrim[#]]}, k === raw || k === norm] &,
-      None];
-    If[hit === None,
-      hit = SelectFirst[keys,
-        StringContainsQ[#, "*"] &&
-          (StringMatchQ[raw, #, IgnoreCase -> True] ||
-           StringMatchQ[norm, #, IgnoreCase -> True]) &,
-        None]];
+  Module[{tbl = $ClaudeLMStudioModelReasoning, hit, val},
+    hit = iModelTableKey[tbl, model];
     If[hit === None, Return[Automatic]];
     val = tbl[hit];
     If[StringQ[val] && MemberQ[$iLMStudioEffortVocabulary, ToLowerCase[val]],
@@ -17962,7 +18493,7 @@ iQueryLMStudioChat[model_String, prompt_String, baseURL_String,
        MemberQ[{"off","none","disabled","on","low","medium","high","xhigh"}, reasoning],
       bodyAssoc = Join[bodyAssoc, <|"reasoning" -> reasoning|>]];
     (* 2026-06-01: Qwen3 thinking \:7121\:9650\:30eb\:30fc\:30d7\:5bfe\:7b56 (\:30b5\:30f3\:30d7\:30ea\:30f3\:30b0 + max_output_tokens) *)
-    bodyAssoc = iApplyLMStudioSampling[bodyAssoc];
+    bodyAssoc = iApplyLMStudioSampling[iModelCallApply[bodyAssoc]];
     (* 2026-06-01: \:65e5\:672c\:8a9e\:30a8\:30f3\:30b3\:30fc\:30c7\:30a3\:30f3\:30b0\:5805\:7262\:5316\:306e\:305f\:3081 WriteRawJSONString \:3092\:7b2c\:4e00\:9078\:629e\:3002 *)
     body = Quiet @ Check[
       Developer`WriteRawJSONString[bodyAssoc, "Compact" -> True], $Failed];
@@ -18377,13 +18908,24 @@ iPrepareAnthropicPS1[apiKey_String, model_String, prompt_String,
     provider_String:"anthropic", psTimeout_Integer:300, mediaFiles_List:{}] :=
   Module[{psExe, tmpDir, promptFile, outFile, errFile, ps1File, script, strm,
           manifestFile, isAnthropic = ToLowerCase[provider] === "anthropic",
-          reEff, reEffPS},
+          reEff, reEffPS, sysPS = "", mb},
     (* 2026-08-24: freetoken はモデル別 Effort を reasoning_effort として
        openai 形式 body に焼き込む (body は PS1 内で組むため WL 側で解決)。 *)
     reEff = If[ToLowerCase[provider] === "freetoken",
       Quiet @ iResolveFreeTokenReasoning[model, url], None];
-    reEffPS = If[StringQ[reEff] && reEff =!= "",
-      " reasoning_effort = '" <> reEff <> "';", ""];
+    (* 2026-12-27: モデルごとの流儀 (呼び出しプロファイル) も、ここで決めて書き込む。発言が空の本文に当てて、
+       足された値 (サンプリング値) と system の発言を PowerShell の式に写す。表に無いモデルでは今までと同じスクリプト *)
+    mb = If[isAnthropic, <||>,
+      iModelCallApply[Join[<|"model" -> model, "messages" -> {}|>,
+          If[StringQ[reEff] && reEff =!= "", <|"reasoning_effort" -> reEff|>, <||>]],
+        If[StringQ[reEff] && reEff =!= "", reEff, Automatic]]];
+    reEffPS = StringJoin @ KeyValueMap[
+      Function[{k, v}, " " <> k <> " = " <>
+        If[StringQ[v], "'" <> StringReplace[v, "'" -> "''"] <> "'", Developer`WriteRawJSONString[v]] <> ";"],
+      KeyDrop[mb, {"model", "messages"}]];
+    With[{sm = Lookup[mb, "messages", {}]},
+      If[sm =!= {}, sysPS = "@{ role = 'system'; content = '" <>
+        StringReplace[First[sm]["content"], "'" -> "''"] <> "' }, "]];
     (* BreakPtr: 送信直前ブレーク (PS1 API 系、マルチモーダル含む) *)
     iLLMBreakpointGate["API (PS1)", <|"Provider" -> provider,
       "Model" -> model, "URL" -> url, "Prompt" -> prompt,
@@ -18458,7 +19000,7 @@ iPrepareAnthropicPS1[apiKey_String, model_String, prompt_String,
       "    if ($mf.provider -eq 'anthropic') { $payloadObj = @{ model = $Model; max_tokens = 16384; messages = @(@{ role = 'user'; content = $contentArr.ToArray() }) } }
 " <>
       "    else { $payloadObj = @{ model = $Model;" <> reEffPS <>
-      " messages = @(@{ role = 'user'; content = $contentArr.ToArray() }) } }
+      " messages = @(" <> sysPS <> "@{ role = 'user'; content = $contentArr.ToArray() }) } }
 " <>
       "  } else {
 " <>
@@ -18466,7 +19008,7 @@ iPrepareAnthropicPS1[apiKey_String, model_String, prompt_String,
         "    $payloadObj = @{ model = $Model; max_tokens = 16384; messages = @(@{ role = 'user'; content = $promptText }) }
 ",
         "    $payloadObj = @{ model = $Model;" <> reEffPS <>
-        " messages = @(@{ role = 'user'; content = $promptText }) }
+        " messages = @(" <> sysPS <> "@{ role = 'user'; content = $promptText }) }
 "
       ] <>
       "  }
@@ -18678,7 +19220,7 @@ iPrepareLMStudioMCPPS1[apiKey_String, model_String, prompt_String,
       bodyAssoc = Join[bodyAssoc, <|"reasoning" -> reasoning|>]];
     (* 2026-06-01: Qwen3 thinking \:7121\:9650\:30eb\:30fc\:30d7\:5bfe\:7b56\:3002Qwen \:63a8\:5968\:30b5\:30f3\:30d7\:30ea\:30f3\:30b0\:5024\:3068
        max_output_tokens \:5b89\:5168\:5f01\:3092\:88dc\:5b8c (\:65e2\:5b58\:30ad\:30fc\:306f\:5c0a\:91cd)\:3002 *)
-    bodyAssoc = iApplyLMStudioSampling[bodyAssoc];
+    bodyAssoc = iApplyLMStudioSampling[iModelCallApply[bodyAssoc]];
     (* 2026-06-01: JSON \:751f\:6210\:306f Developer`WriteRawJSONString \:3092\:7b2c\:4e00\:9078\:629e\:3068\:3059\:308b\:3002
        ExportString["RawJSON"] \:306f\:65e5\:672c\:8a9e\:7b49\:306e\:975e ASCII \:6587\:5b57\:3092\:751f\:306e\:307e\:307e\:51fa\:529b\:3057\:3001
        \:74b0\:5883\:306b\:3088\:3063\:3066\:30a8\:30f3\:30b3\:30fc\:30c7\:30a3\:30f3\:30b0\:304c\:5d29\:308c\:308b (mojibake) \:3053\:3068\:304c\:3042\:308b\:3002
@@ -20719,8 +21261,12 @@ iClaudeQueryBgAPIMultimodal[items_List, modelSpec_, timeoutSpec_] :=
          3. imageDirs \:3092 --add-dir \:7d4c\:7531\:3067 CLI \:306b\:6e21\:3059
        \:3088\:3063\:3066\:3001API \:30ad\:30fc\:6709\:7121\:306b\:95a2\:308f\:3089\:305a Claude Code \:306e Pro/Max \:7531\:6765\:306e API \:30af\:30ec\:30b8\:30c3\:30c8\:3067
        OCR / image \:8cea\:554f\:5fdc\:7b54\:304c\:53ef\:80fd\:3002 *)
+    (* 2026-12-25: CLI の --model は $ClaudeModel から作られる。テキスト版と同じく Model の明示指定を
+       反映する (以前は画像付きのときだけ指定が無視され、パレットのモデルで実行されていた)。 *)
     If[providerLower === "claudecode",
-      Return[iClaudeQueryRawNonBlocking[items, timeoutSpec]]];
+      Return[Block[{$ClaudeModel = If[ListQ[modelSpec] && Length[modelSpec] >= 2 &&
+            StringQ[modelSpec[[1]]] && StringQ[modelSpec[[2]]], modelSpec, $ClaudeModel]},
+        iClaudeQueryRawNonBlocking[items, timeoutSpec]]]];
 
     (* Phase 4.7: external cloud API preflight for multimodal payloads. *)
     preflight = iCloudSendPreflightDecision[
@@ -20800,7 +21346,7 @@ iClaudeQueryBgAPIMultimodal[items_List, modelSpec_, timeoutSpec_] :=
       "Media" -> Select[items, (!StringQ[#]) ||
         (Quiet[TrueQ[FileExistsQ[#]]] && iIsMediaFile[#]) &]|>];
     tmpDir = FileNameJoin[{$ClaudeWorkingDirectory,
-      "claude_mm_" <> ToString[UnixTime[]]}];
+      "claude_mm_" <> iClaudeFileStamp[]}];
     (* content \:914d\:5217\:3092\:69cb\:7bc9 *)
     Scan[Function[item, Which[
       StringQ[item] && (!FileExistsQ[item] || !iIsMediaFile[item]),
@@ -22230,12 +22776,13 @@ iWLFirstBadLine[code_String] := Module[
   If[Head[strm] =!= InputStream, Return[0]];
   While[badOff < 0,
     prevPos = Quiet @ Check[StreamPosition[strm], 0];
+    (* 2026-12-27: 全部を Quiet する。Read::readt が外へ漏れると、呼び出し元の Quiet @ Check[..., ""] が
+       報告を丸ごと捨て、括弧の数が合っている壊れ方 (< | など) だけ「誤りなし」として扱われていた *)
     e = Quiet[
       Check[Read[strm, HoldComplete[Expression]], $Failed,
         {Read::readt, Syntax::sntx, Syntax::sntxi, Syntax::sntxb,
          Syntax::bktmcp, Syntax::bktmop, Syntax::tsntxi, Syntax::com,
-         Syntax::snthex}],
-      {Syntax::stresc}];
+         Syntax::snthex}]];
     Which[
       e === EndOfFile, Break[],
       e === $Failed, badOff = prevPos,
@@ -22260,9 +22807,25 @@ iWLSuspectTokens[code_String] := Module[{lines, hits = {}},
         ": ~~ has no left operand. A string pattern needs an explicit blank, " <>
         "e.g. ___ ~~ \"View\"" <> iWLSourceLine[lines, k]]],
     {k, Length[lines]}];
+  (* 2026-12-27 実機 (muse-glimmer): 連想の括弧が < | と割れて返ってきた *)
+  Do[If[StringContainsQ[lines[[k]], RegularExpression["<\\s+\\||\\|\\s+>"]],
+      AppendTo[hits,
+        "  line " <> ToString[k] <>
+        ": the brackets of an association are <| and |>, without a space inside" <> iWLSourceLine[lines, k]]],
+    {k, Length[lines]}];
   Take[hits, UpTo[5]]
   ];
 iWLSuspectTokens[___] := {};
+
+(* The line at which the text stops being the beginning of an expression. One
+   long Module[...] is a single expression, so iWLFirstBadLine can only say
+   "line 1" for it; 0 when the text just never ends. *)
+iWLStopLine[code_String] :=
+  With[{n = Quiet[SyntaxLength[code]]},
+    If[IntegerQ[n] && 0 <= n < StringLength[code],
+      1 + StringCount[StringTake[code, n], "\n"] +
+        StringCount[First[StringCases[StringDrop[code, n], StartOfString ~~ w : WhitespaceCharacter ... :> w, 1], ""], "\n"], 0]];
+iWLStopLine[___] := 0;
 
 (* "" when the code parses. Otherwise a positional, machine-actionable report:
    every bracket defect at once, so one repair round can fix all of them. *)
@@ -22292,7 +22855,8 @@ iWLSyntaxReport[code_String] := Module[
       iWLSourceLine[lines, Lookup[b, "Line", 0]]]], never];
   parts = Join[parts, iWLSuspectTokens[code]];
   If[parts === {},
-    ln = iWLFirstBadLine[code];
+    ln = iWLStopLine[code];
+    If[! TrueQ[ln > 0], ln = iWLFirstBadLine[code]];
     AppendTo[parts,
       If[ln > 0,
         "  the parser stops being able to read the code at line " <>
@@ -22383,6 +22947,8 @@ iWLPackageNearMiss[h_String] :=
     If[! ListQ[pool] || pool === {}, Return[{}]];
     pool = DeleteCases[
       DeleteDuplicates[Last[StringSplit[#, "`"]] & /@ pool], h];
+    (* 2026-12-27: Module が作る一時的な名前 (FiniteQ$・FiniteQ$123) は候補にしない (前のプログラムの局所変数を勧めてしまう) *)
+    pool = Select[pool, ! StringMatchQ[#, __ ~~ "$" ~~ DigitCharacter ...] &];
     If[pool === {}, Return[{}]];
     cand = Quiet @ Check[Nearest[pool, h, {3, 6}], {}];
     If[ListQ[cand], cand, {}]];
@@ -22441,6 +23007,292 @@ iWLProposalSyntaxRepairText[code_String] := Module[{syn, typo},
     syn <> "\n" <> If[typo =!= "", typo <> "\n", ""] <> iWLSyntaxRepairHint[]]
   ];
 iWLProposalSyntaxRepairText[___] := "";
+
+(* ---- 組み込み関数の呼び出しの検査 (2026-12-27) ----
+   ローカルの小さいモデル (実機: LM Studio の muse-glimmer-1.5-30b) は、構文は正しいが定義に合わない呼び出しを書く:
+     DateListPlot[..., LegendLabel -> None]   無いオプション → 式がそのまま返る
+     Accumulate[Max, vals]                    引数の数が違う → 式がそのまま返る (正しくは FoldList[Max, vals])
+     PlotLegends -> Placed -> Right           規則の連鎖 (正しくは Placed[..., Right])
+   こうした式は $Failed にもならず「完了」と表示されるので、モデルも利用者も理由が分からない。
+   実行の前に、カーネル自身が持つ定義 (SyntaxInformation の ArgumentsPattern と Options) と突き合わせ、直し方を添えて
+   修復ターンへ回す (adapter の ValidateProposal)。
+   方針は「迷ったら通す」: 数えられない引数 (##, Sequence, 変数に入ったオプション) がある呼び出し、規則をデータとして
+   受け取る関数、オプションが動的に決まる関数は見ない。公式リファレンスの例文約 4 万件で誤検出を測って表を決めた。
+   検査は式を評価しない (すべて HoldComplete の中で見る)。 *)
+
+(* 見ない関数。1 組目: 規則がデータ。2 組目: オプションが動的・下位の関数へ渡る。3 組目: データの入れ物で、評価後の
+   内部の形 (引数が多い) や別の書き方が定義 (ArgumentsPattern) に載っていない *)
+$iWLCallCheckSkip := $iWLCallCheckSkip = AssociationThread[Join[
+  {"Replace", "ReplaceAll", "ReplaceRepeated", "ReplacePart", "ReplaceList", "ReplaceAt", "StringReplace", "StringReplacePart",
+   "StringReplaceList", "StringCases", "StringPosition", "StringCount", "StringSplit", "StringMatchQ", "StringFreeQ", "StringContainsQ",
+   "Cases", "FirstCase", "DeleteCases", "Position", "FirstPosition", "Count", "MemberQ", "FreeQ", "MatchQ", "Nearest", "NearestTo",
+   "SequenceCases", "SequenceReplace", "SequencePosition", "Dispatch", "Association", "Rule", "RuleDelayed", "Lookup", "Append",
+   "Prepend", "AppendTo", "PrependTo", "Insert", "SparseArray", "List", "Set", "SetDelayed", "UpSet", "UpSetDelayed", "TagSet",
+   "TagSetDelayed", "Equal", "SameQ", "UnsameQ", "Unequal", "Apply", "Map", "Function", "Switch", "If", "Which"},
+  {"Style", "Cell", "Notebook", "CellGroup", "CellGroupData", "TextCell", "ExpressionCell", "SetOptions", "Options", "FilterRules",
+   "OptionValue", "OptionsPattern", "Manipulate", "Animate", "ListAnimate", "Show", "Import", "Export", "ImportString", "ExportString",
+   "CreateDocument", "CreateNotebook", "CreateDialog", "CreateWindow", "CreatePalette", "DialogInput", "DialogNotebook", "PaletteNotebook",
+   "DocumentNotebook", "CellPrint", "NotebookPut", "Rasterize", "Hold", "HoldComplete", "HoldForm", "Sequence", "Unevaluated",
+   "CompoundExpression", "Module", "Block", "With", "DynamicModule", "Entity", "EntityValue", "RandomEntity", "Interpreter",
+   "FormObject", "FormFunction", "APIFunction", "CloudDeploy", "CloudPut", "CloudExport", "URLRead", "URLExecute", "URLFetch",
+   "HTTPRequest", "HTTPResponse", "ServiceExecute", "ServiceConnect", "ServiceRequest", "SendMessage", "SendMail", "ResourceFunction",
+   "ResourceData", "ResourceObject", "ExternalEvaluate", "ExternalFunction", "ExternalValue", "StartExternalSession"},
+  {"Image", "Item", "DateObject", "TimeObject", "DateInterval", "TemporalData", "TimeSeries", "EventSeries", "Molecule", "Graph",
+   "FilledCurve", "JoinedCurve", "SystemModel", "SystemModelSimulate", "DataConnectionObject", "RemoteBatchSubmissionEnvironment",
+   "CreateDatabin", "Databin", "LLMTool", "LLMConfiguration", "Quantity", "GeoPosition", "BoundaryMeshRegion", "MeshRegion",
+   "InterpolatingFunction", "NumericArray", "ByteArray", "Root", "AlgebraicNumber", "Audio", "Video", "Sound"}] -> True];
+
+(* 表示の包み。知らないオプションはフロントエンドが無視するだけで、式は壊れない。修復には回さず、注記にとどめる *)
+$iWLCallDisplayHeads = {"Grid", "Column", "Row", "TextGrid", "Multicolumn", "Framed", "Panel", "Pane", "Labeled", "Tooltip", "Legended",
+  "Graphics", "Graphics3D", "GraphicsGrid", "GraphicsRow", "GraphicsColumn", "Button", "ActionMenu", "PopupMenu", "Hyperlink",
+  "TableForm", "MatrixForm", "NumberForm", "PaddedForm", "Dataset", "Tabular", "Dynamic", "DynamicWrapper", "TabView", "GridBox",
+  "OpenerView", "SlideView", "MenuView", "FlipView", "Overlay", "Inset", "Text", "Callout", "Highlighted", "Invisible",
+  "InputField", "Slider", "Checkbox", "RadioButtonBar", "SetterBar", "TogglerBar", "CheckboxBar"};
+
+(* 規則の左辺に来ても、オプション名ではない記号 (値・位置・定数) *)
+$iWLCallNonOptionKeys = {"None", "Automatic", "All", "True", "False", "Null", "Infinity", "Indeterminate", "Left", "Right", "Top",
+  "Bottom", "Center", "Before", "After", "Above", "Below", "Axis", "Full", "Inherited", "Default", "Else"};
+
+(* 名前 1 つの定義: <|Min, Max, HasOpt, Options|>。定義を持たない (検査できない) ものは None。
+   Options / SyntaxInformation は自動読み込みを起こすことがあるので、提案コードに出てくる名前だけを引く *)
+If[! AssociationQ[$iWLCallMetaCache], $iWLCallMetaCache = <||>];
+iWLCallMeta[name_String] := Lookup[$iWLCallMetaCache, name,
+  $iWLCallMetaCache[name] = Module[{si, ap, pos, hasOpt, opts},
+    si = Quiet @ ToExpression["System`" <> name, InputForm,
+      Function[s, SyntaxInformation[Unevaluated[s]], HoldAllComplete]];
+    ap = If[ListQ[si], Lookup[Select[si, MatchQ[#, _Rule | _RuleDelayed] &], "ArgumentsPattern", None], None];
+    If[! ListQ[ap], None,
+      hasOpt = MemberQ[ap, _OptionsPattern];
+      pos = DeleteCases[ap, _OptionsPattern];
+      opts = If[hasOpt,
+        Quiet @ ToExpression["System`" <> name, InputForm,
+          Function[s, Options[Unevaluated[s]], HoldAllComplete]], {}];
+      opts = If[ListQ[opts],
+        DeleteDuplicates @ Cases[opts, (Rule | RuleDelayed)[k_, _] :>
+          Which[StringQ[k], k, AtomQ[k] && Head[k] === Symbol, SymbolName[k], True, Nothing]], {}];
+      <|"HasOpt" -> hasOpt,
+        "Min" -> Count[pos, _List | Verbatim[_] | Verbatim[__]],
+        "Max" -> If[MemberQ[pos, Verbatim[__] | Verbatim[___]], Infinity, Length[pos]],
+        "Options" -> opts|>]]];
+iWLCallMeta[___] := None;
+
+(* 引数 1 個の種類: {"Opt", 名前} オプションの規則 / "Pos" 位置引数 / "Seq" 個数が数えられない / "Pat" パターン *)
+SetAttributes[{iWLCallArgKind, iWLHeldAtomSymbolQ, iWLHeldSystemQ}, HoldAllComplete];
+iWLHeldAtomSymbolQ[s_] := AtomQ[Unevaluated[s]] && Head[Unevaluated[s]] === Symbol;
+iWLHeldSystemQ[s_] := iWLHeldAtomSymbolQ[s] && Context[Unevaluated[s]] === "System`";
+iWLCallArgKind[(Rule | RuleDelayed)[k_, _]] := Which[
+  iWLHeldAtomSymbolQ[k], {"Opt", SymbolName[Unevaluated[k]]},
+  True, {"Opt", None}];
+iWLCallArgKind[(SlotSequence | Sequence | Splice | Evaluate | FilterRules | Unevaluated | Apply | If | Which | Switch | Join)[___]] :=
+  {"Seq", None};
+iWLCallArgKind[(Pattern | Blank | BlankSequence | BlankNullSequence | OptionsPattern | Optional | PatternTest | Condition | Repeated |
+    RepeatedNull | HoldPattern | Verbatim | Alternatives | Except)[___]] := {"Pat", None};
+(* 変数の中身はオプションの並びかもしれない。名前で分かるものだけ数えない側に倒す *)
+iWLCallArgKind[s_] /; iWLHeldAtomSymbolQ[s] := If[
+  SymbolName[Unevaluated[s]] === "Nothing" ||
+    StringContainsQ[SymbolName[Unevaluated[s]], "opt" | "rest" | "args" | "extra" | "style" | "rule", IgnoreCase -> True],
+  {"Seq", None}, {"Pos", None}];
+(* オプションの並びを 1 つのリストで渡す書き方 f[x, {opt -> 値, ...}] *)
+iWLCallArgKind[{(Rule | RuleDelayed)[_, _] ..}] := {"Seq", None};
+iWLCallArgKind[_] := {"Pos", None};
+
+(* 呼び出し 1 つ (HoldComplete[f[args]]) の不一致の一覧 *)
+iWLCheckOneCall[HoldComplete[h_[args___]]] :=
+  Module[{name = SymbolName[Unevaluated[h]], meta, kinds, npos, given, unknown, disp, issues = {}},
+    meta = iWLCallMeta[name];
+    If[! AssociationQ[meta], Return[{}, Module]];
+    kinds = List @@ Map[iWLCallArgKind, HoldComplete[args]];
+    If[MemberQ[kinds, {"Pat", _}], Return[{}, Module]];
+    disp = MemberQ[$iWLCallDisplayHeads, name];
+    If[TrueQ[meta["HasOpt"]] && meta["Options"] =!= {},
+      given = Cases[kinds, {"Opt", n_String} :> n];
+      unknown = Select[DeleteDuplicates[given],
+        ! MemberQ[meta["Options"], #] && ! MemberQ[$iWLCallNonOptionKeys, #] &&
+          StringMatchQ[#, RegularExpression["[A-Z][A-Za-z0-9]{2,}"]] &];
+      issues = Map[<|"Kind" -> "UnknownOption", "Head" -> name, "Option" -> #, "Cosmetic" -> disp|> &, unknown]];
+    npos = If[TrueQ[meta["HasOpt"]], Count[kinds, {"Pos", _}], Length[kinds]];
+    If[! MemberQ[kinds, {"Seq", _}] && ! disp,
+      Which[
+        npos > meta["Max"],
+          AppendTo[issues, <|"Kind" -> "TooMany", "Head" -> name, "Given" -> npos, "Meta" -> meta, "Cosmetic" -> False|>],
+        (* 引数 0 個・演算子の形 f[x][y] は 1 個足りないだけの形なので見ない *)
+        npos >= 1 && Length[kinds] + 1 < meta["Min"],
+          AppendTo[issues, <|"Kind" -> "TooFew", "Head" -> name, "Given" -> npos, "Meta" -> meta, "Cosmetic" -> False|>]]];
+    issues];
+iWLCheckOneCall[___] := {};
+
+(* opt -> Placed -> Right: 右結合で opt -> (Placed -> Right) と読まれる。内側の左辺が「引数を取る組み込み関数」のときだけ拾う *)
+iWLRuleChains[held_HoldComplete] :=
+  DeleteDuplicates @ Cases[held,
+    Rule[a_, Rule[b_, c_]] /; iWLHeldSystemQ[a] && iWLHeldSystemQ[b] &&
+        ! MemberQ[$iWLCallNonOptionKeys, SymbolName[Unevaluated[b]]] &&
+        With[{m = iWLCallMeta[SymbolName[Unevaluated[b]]]}, AssociationQ[m] && m["Max"] >= 1] :>
+      <|"Kind" -> "RuleChain", "Option" -> SymbolName[Unevaluated[a]], "Wrapper" -> SymbolName[Unevaluated[b]],
+        "Value" -> StringTake[ToString[Unevaluated[c], InputForm], UpTo[60]], "Head" -> SymbolName[Unevaluated[b]],
+        "Cosmetic" -> False|>, {1, Infinity}];
+
+(* 式全体の不一致の一覧。残り時間を超えたら、そこまでの分だけ返す (自動読み込みの途中で止めないよう TimeConstrained は使わない) *)
+iWLBuiltinCallIssues[held_HoldComplete, limit_: 3.] :=
+  Module[{t0 = AbsoluteTime[], calls, out = {}, optVars},
+    calls = Cases[held,
+      e : h_[___] /; iWLHeldSystemQ[h] && ! KeyExistsQ[$iWLCallCheckSkip, SymbolName[Unevaluated[h]]] :> HoldComplete[e],
+      {1, Infinity}, Heads -> True];
+    Do[
+      If[AbsoluteTime[] - t0 > limit, Break[]];
+      With[{r = iWLCheckOneCall[c]},
+        If[ListQ[r] && r =!= {}, out = Join[out, Map[Append[#, "Call" -> c] &, r]]]],
+      {c, calls}];
+    (* 引数が多すぎると見えても、余りがオプションを入れた変数なら正しい呼び出し (opts = {PlotRange -> All}; Plot[f, r, opts]) *)
+    If[MemberQ[out, a_ /; a["Kind"] === "TooMany" && TrueQ[a["Meta"]["HasOpt"]]],
+      optVars = iWLOptionVariables[held];
+      out = DeleteCases[out, a_ /; a["Kind"] === "TooMany" && TrueQ[a["Meta"]["HasOpt"]] &&
+        IntersectingQ[iWLCallArgSymbols[a["Call"]], optVars]]];
+    DeleteDuplicatesBy[Join[out, iWLRuleChains[held]], KeyDrop[#, {"Call", "Value"}] &]];
+iWLBuiltinCallIssues[___] := {};
+
+(* 規則を含む値を代入した変数・繰り返しの変数の名前 *)
+iWLOptionVariables[held_HoldComplete] := DeleteDuplicates @ Join[
+  Cases[held, (Set | SetDelayed)[s_, r_] /; iWLHeldAtomSymbolQ[s] && ! FreeQ[Unevaluated[r], Rule | RuleDelayed] :>
+    SymbolName[Unevaluated[s]], {1, Infinity}],
+  Cases[held, {s_, r_} /; iWLHeldAtomSymbolQ[s] && ! FreeQ[Unevaluated[r], Rule | RuleDelayed] :>
+    SymbolName[Unevaluated[s]], {1, Infinity}]];
+iWLCallArgSymbols[HoldComplete[_[args___]]] :=
+  Cases[HoldComplete[args], s_ /; iWLHeldAtomSymbolQ[s] :> SymbolName[Unevaluated[s]], {1}];
+iWLCallArgSymbols[___] := {};
+
+(* 似たオプション名: 名前を語に分け、同じ語を含むものを語ごとに 3 個まで。無ければ綴りの近いもの *)
+iWLOptionHints[head_String, opt_String] :=
+  Module[{meta = iWLCallMeta[head], all, words, hits},
+    all = If[AssociationQ[meta], Select[meta["Options"], StringMatchQ[#, RegularExpression["[A-Z][A-Za-z0-9]+"]] &], {}];
+    If[all === {}, Return[{}, Module]];
+    words = Select[StringCases[opt, RegularExpression["[A-Z][a-z0-9]+"]], StringLength[#] >= 4 && # =!= "Plot" &];
+    hits = Join @@ Map[Function[w,
+      Take[SortBy[Select[all, StringContainsQ[#, StringTake[w, UpTo[5]]] &], EditDistance[#, opt] &], UpTo[3]]], words];
+    hits = DeleteDuplicates[hits];
+    If[hits === {}, hits = Take[SortBy[all, EditDistance[#, opt] &], UpTo[If[Length[all] <= 16, 16, 3]]]];
+    Take[hits, UpTo[If[Length[all] <= 16, 16, 6]]]];
+iWLOptionHints[___] := {};
+
+(* 別の関数のオプションを書いてしまう型。実在する書き方だけを載せる *)
+iWLOptionNote[opt_String, head_String:""] := Which[
+  MemberQ[{"Title", "PlotTitle", "ChartTitle", "GraphTitle"}, opt],
+    " (the title of a plot is PlotLabel -> \"...\")",
+  StringMatchQ[opt, ("X" | "Y" | "x" | "y") ~~ ("Label" | "AxisLabel" | "Title")],
+    " (axis names: AxesLabel -> {x, y}, or Frame -> True with FrameLabel -> {x, y})",
+  head === "Row" && opt === "Spacings",
+    " (the gap in a Row is its second argument: Row[{a, b}, Spacer[10]])",
+  StringStartsQ[opt, "Legend"],
+    " (Legend* options belong to the legend itself: PlotLegends -> LineLegend[{\"a\", \"b\"}, " <> opt <> " -> ...])",
+  StringStartsQ[opt, "Font"],
+    " (Font* options belong to Style. In a plot write BaseStyle -> {" <> opt <> " -> ...} or LabelStyle -> {...})",
+  True, ""];
+iWLOptionNote[___] := "";
+
+(* usage の 1 行目を、箱の印を外した普通の文にする *)
+iWLBoxText[s_String] := StringTrim[s, "\""];
+iWLBoxText[(StyleBox | FormBox | TagBox | AdjustmentBox | InterpretationBox)[b_, ___]] := iWLBoxText[b];
+iWLBoxText[RowBox[l_List]] := StringJoin[iWLBoxText /@ l];
+iWLBoxText[SubscriptBox[a_, b_, ___]] := iWLBoxText[a] <> "_" <> iWLBoxText[b];
+iWLBoxText[SuperscriptBox[a_, b_, ___]] := iWLBoxText[a] <> "^" <> iWLBoxText[b];
+iWLBoxText[b_] := StringJoin[Cases[b, s_String :> iWLBoxText[s], Infinity]];
+iWLPlainUsage[name_String] :=
+  Module[{u, lines},
+    u = Quiet @ ToExpression["System`" <> name, InputForm, Function[s, MessageName[s, "usage"], HoldAllComplete]];
+    If[! StringQ[u], Return["", Module]];
+    u = StringReplace[u, "\!\(\*" ~~ Shortest[x__] ~~ "\)" :>
+      With[{b = Quiet @ ToExpression[x, InputForm, HoldComplete]},
+        If[MatchQ[b, HoldComplete[_]], iWLBoxText[First[b]], ""]]];
+    lines = Select[StringSplit[u, "\n"], StringTrim[#] =!= "" &];
+    If[lines === {}, "", StringTake[StringRiffle[Take[lines, UpTo[2]], " / "], UpTo[260]]]];
+iWLPlainUsage[___] := "";
+
+iWLArgCountText[meta_Association] := With[{a = meta["Min"], b = meta["Max"]},
+  Which[
+    a === b, "exactly " <> ToString[a] <> " argument" <> If[a === 1, "", "s"],
+    b === Infinity, "at least " <> ToString[a] <> " argument" <> If[a === 1, "", "s"],
+    True, "between " <> ToString[a] <> " and " <> ToString[b] <> " arguments"] <>
+  If[TrueQ[meta["HasOpt"]], " (plus options)", ""]];
+
+iWLHeldCallText[HoldComplete[c_]] := StringTake[
+  StringReplace[ToString[Unevaluated[c], InputForm], "\n" -> " "], UpTo[140]];
+iWLHeldCallText[___] := "";
+
+iWLCallIssueText[i_Association] := Switch[i["Kind"],
+  "UnknownOption",
+    With[{h = iWLOptionHints[i["Head"], i["Option"]]},
+      i["Head"] <> " has no option " <> i["Option"] <> "." <>
+        If[h === {}, "", " Existing options with a similar purpose: " <> StringRiffle[h, ", "] <> "."] <> iWLOptionNote[i["Option"], i["Head"]]],
+  "TooMany" | "TooFew",
+    i["Head"] <> " takes " <> iWLArgCountText[i["Meta"]] <> " but was given " <> ToString[i["Given"]] <> ": " <>
+      iWLHeldCallText[i["Call"]] <>
+      With[{u = iWLPlainUsage[i["Head"]]}, If[u === "", "", "\n      usage: " <> u]],
+  "RuleChain",
+    i["Option"] <> " -> " <> i["Wrapper"] <> " -> " <> i["Value"] <> " is read as " <> i["Option"] <> " -> (" <> i["Wrapper"] <>
+      " -> " <> i["Value"] <> "). " <> i["Wrapper"] <> " is a function: write " <> i["Option"] <> " -> " <> i["Wrapper"] <> "[..., " <>
+      i["Value"] <> "].",
+  _, ""];
+iWLCallIssueText[___] := "";
+
+(* 繰り返しの判定に使う鍵 (同じ不一致かどうか) *)
+iWLCallIssueKey[i_Association] := {i["Kind"], i["Head"], Lookup[i, "Option", Lookup[i, "Given", None]]};
+
+(* 修復ターンへ渡す文面。直すべき不一致が無ければ "" (表示の包みの知らないオプションだけなら "") *)
+iWLBuiltinCallReport[issues_List] :=
+  Module[{fatal, cosm},
+    fatal = Select[issues, AssociationQ[#] && ! TrueQ[#["Cosmetic"]] &];
+    cosm = Select[issues, AssociationQ[#] && TrueQ[#["Cosmetic"]] &];
+    If[fatal === {}, Return["", Module]];
+    "These calls do not match the definitions of the builtin functions. The kernel would return them unevaluated, so your " <>
+    "program was not run:\n" <>
+    StringRiffle[Map["  - " <> iWLCallIssueText[#] &, Take[fatal, UpTo[8]]], "\n"] <> "\n" <>
+    If[cosm === {}, "",
+      "These options do not exist either. The front end ignores them, so they have no effect:\n" <>
+      StringRiffle[Map["  - " <> iWLCallIssueText[#] &, Take[cosm, UpTo[4]]], "\n"] <> "\n"] <>
+    "Fix these calls and resend the SAME complete program, not only the changed lines."];
+iWLBuiltinCallReport[___] := "";
+
+(* 実在しない関数 (2026-12-27 実機: YearFraction[...])。NBValidateHeldExpr が承認の対象にした名前のうち、
+   どこにも定義が無く、式の中でも定義も束縛もされていないもの。承認しても式がそのまま返るだけなので、承認の画面を出す前に直させる。
+   数式の記号 (f[x]・PsiL[x] など) を巻き込まないように、関数らしい名前だけを見る: 大文字で始まる語が 2 つ以上つながった名前
+   (YearFraction) と、語のあとに Q か大文字の続きが付いた名前 (FiniteQ・ImportCSV)。
+   2026-12-27 (muse glimmer2.nb): FiniteQ が当たらず承認の画面に出て、承認すると全部のデータが黙って捨てられた *)
+iWLMissingFunctions[vr_Association, held_HoldComplete] :=
+  Module[{hs},
+    If[Lookup[vr, "ReasonClass", ""] =!= "UnknownHeadRequiresApproval", Return[{}, Module]];
+    hs = Select[Replace[Lookup[vr, "ApprovalHeads", {}], Except[_List] -> {}],
+      StringQ[#] && StringMatchQ[#, RegularExpression["[A-Z][a-z]+([A-Z][a-z0-9]+)*([A-Z][a-z0-9]+|Q|[A-Z][A-Z0-9]+)"]] && TrueQ[iWLHeadUndefinedQ[#]] &];
+    Select[DeleteDuplicates[hs], Function[h,
+      With[{sq = Function[s, AtomQ[Unevaluated[s]] && Head[Unevaluated[s]] === Symbol && SymbolName[Unevaluated[s]] === h, HoldAllComplete]},
+        (* 代入の左辺にも、呼び出しの頭以外の場所 (局所変数・引数・値) にも出てこない *)
+        FreeQ[held, (Set | SetDelayed | UpSet | UpSetDelayed | TagSet | TagSetDelayed)[l_, ___] /; ! FreeQ[HoldComplete[l], s_ /; sq[s]]] &&
+          Count[held, s_ /; sq[s], {1, Infinity}, Heads -> False] === 0]]]];
+iWLMissingFunctions[___] := {};
+
+(* adapter の ValidateProposal から呼ぶ。修復に回すなら <|"Text", "Keys"|>、通すなら None。
+   検査の中の失敗は「通す」に倒す (この検査は補助で、安全の判定は NBValidateHeldExpr が既に済ませている) *)
+iRuntimeBuiltinCallGate[vr_Association, held_HoldComplete, done_Integer, total_Integer, seen_List] :=
+  Module[{issues, keys, text, miss},
+    If[! TrueQ[ClaudeCode`$ClaudeBuiltinCallCheck] || done >= 2 || total >= 3 ||
+        ! MemberQ[{"Permit", "NeedsApproval"}, Lookup[vr, "Decision", ""]], Return[None, Module]];
+    (* 予算の最後の 1 回は、実在しない関数にだけ使う (承認しても必ず無駄になる)。呼び出しの不一致は実行の結果からも伝わる *)
+    issues = If[total >= 2, {}, Quiet[iWLBuiltinCallIssues[held]]];
+    If[! ListQ[issues], Return[None, Module]];
+    text = Quiet[iWLBuiltinCallReport[issues]];
+    If[! StringQ[text], text = ""];
+    miss = Quiet[iWLMissingFunctions[vr, held]];
+    If[! ListQ[miss], miss = {}];
+    If[text === "" && miss === {}, Return[None, Module]];
+    keys = Join[If[text === "", {}, iWLCallIssueKey /@ Select[issues, ! TrueQ[#["Cosmetic"]] &]],
+      {"Missing", #, ""} & /@ miss];
+    If[miss =!= {},
+      text = "The program was NOT executed. These functions do not exist: they are defined neither in this kernel nor in your program.\n" <>
+        StringRiffle[Map[Function[h, "  - " <> h <> With[{c = Quiet[iWLNearMissForHead[h]]},
+          If[ListQ[c] && c =!= {}, " (similar existing names: " <> StringRiffle[Take[c, UpTo[3]], ", "] <> ")", ""]]], miss], "\n"] <>
+        "\nUse an existing builtin function, or define them inside the program, and resend the SAME complete program." <>
+        If[text === "", "", "\n\n" <> text]];
+    If[SubsetQ[seen, keys], Return[None, Module]];
+    <|"Text" -> text, "Keys" -> keys|>];
+iRuntimeBuiltinCallGate[___] := None;
 
 iWriteResponseBlocks[nb_NotebookObject, response_String, autoEvaluate_:True] :=
   Module[{allBlocks, mathBlocks, extBlocks, blocks = {}, ae, mergedCodes},
@@ -23675,6 +24527,15 @@ ClaudeCode`$ClaudeSyntaxRepair::usage =
   "System symbol (a typo such as StringEndQ) to a repair turn rather than an " <>
   "approval dialog. Repairs are bounded by the runtime's MaxValidationRepairs " <>
   "budget. Set to False to restore the pre-2026-08-29 behaviour.";
+(* 2026-12-27: 組み込み関数の呼び出しの検査と、実行結果の不備の検出 *)
+If[!ValueQ[ClaudeCode`$ClaudeBuiltinCallCheck],
+  ClaudeCode`$ClaudeBuiltinCallCheck = True];
+ClaudeCode`$ClaudeBuiltinCallCheck::usage =
+  "$ClaudeBuiltinCallCheck (既定 True) は、ClaudeEval が書いた式を実行する前に、組み込み関数のオプション名と引数の数を" <>
+  "カーネルの定義 (SyntaxInformation / Options) と突き合わせ、合わなければ直し方を添えて修復ターンへ回す" <>
+  " (1 回の依頼で 2 回まで。同じ指摘が続くときは止めずに実行する)。また、評価されずに残った描画の式・$Failed・" <>
+  "何も描かれていないグラフを実行結果から見つけ、理由のメッセージ名とともにモデルへ伝え (グラフの線と点の数・範囲も添える)、直らないまま終わったときは" <>
+  "ノートブックに知らせる。False でどちらも行わない。";
 If[!ValueQ[ClaudeCode`$ClaudeEvalContextHistoryTurns],
   ClaudeCode`$ClaudeEvalContextHistoryTurns = 12];
 If[!ValueQ[ClaudeCode`$ClaudeEvalDefaultContextPlan],
@@ -39293,7 +40154,7 @@ ShowClaudePalette[] := (
               9, Bold, GrayLevel[0.2]],
             (If[iLocalOAIProviderQ[$iPaletteProvider] || $iPaletteModel =!= "sonnet",
               $iPaletteEffort =
-                iPaletteNextEffort[$iPaletteProvider, $iPaletteEffort];
+                iPaletteNextEffort[$iPaletteProvider, $iPaletteEffort, $iPaletteModelName];
               iPaletteSyncLMStudioEffort[];
               iSavePaletteSettings[InputNotebook[]]]),
             Appearance -> "Frameless"],
@@ -39383,7 +40244,7 @@ ShowClaudePalette[] := (
                   9, Bold, RGBColor[0.55, 0.15, 0.15]],
                 ($iPalettePrivateEffort =
                    iPaletteNextEffort[$iPalettePrivateProvider,
-                     $iPalettePrivateEffort];
+                     $iPalettePrivateEffort, $iPalettePrivateModelName];
                  iPaletteSyncLMStudioEffort[];
                  iSavePaletteSettings[InputNotebook[]]),
                 Appearance -> "Frameless",
@@ -43530,7 +44391,7 @@ iILaunchChunkAsync[chunk_Association, prompt_String,
                    timeout_: Automatic] :=
   Module[{ts, outFile, promptFile, batFile, proc, prepared,
           mdl = Replace[modelSpec, Automatic -> $iModelSonnet]},
-    ts = ToString[UnixTime[]] <> "p" <>
+    ts = iClaudeFileStamp[] <> "p" <>
          StringReplace[Lookup[chunk, "ChunkID", "x"], {"-"->"", "_"->""}];
     outFile    = FileNameJoin[{$ClaudeWorkingDirectory, "iip_out_"  <> ts <> ".txt"}];
     promptFile = FileNameJoin[{$ClaudeWorkingDirectory, "iip_pmt_"  <> ts <> ".txt"}];
@@ -47022,6 +47883,13 @@ iAdapterBuildPrompt[contextPacket_Association, convState_Association] :=
       "The checker is ours, not yours: do not count brackets by hand in your\n" <>
       "reasoning. If the code does not parse you get it back with the exact\n" <>
       "line numbers.\n\n" <>
+      (* 2026-12-27 (muse glimmer.nb): 無いオプション・引数の数の違い・Placed の書き方・失敗の隠蔽 *)
+      "BUILTIN CALLS (also checked mechanically): use only options that the function\n" <>
+      "really has, and the documented number of arguments. Wrappers take brackets:\n" <>
+      "PlotLegends -> Placed[{\"a\", \"b\"}, Right], never PlotLegends -> Placed -> Right.\n" <>
+      "Do not wrap calls in Quiet or Check just to return $Failed: the runtime reports\n" <>
+      "messages to you, and a hidden message is a cause you cannot see.\n" <>
+      "FinancialData[ticker, \"Close\", {start, end}] returns a TimeSeries: use ts[\"Path\"], no ListQ test.\n\n" <>
       "Security note: your code may reference confidential variables (e.g. secretData)\n" <>
       "that exist only in the local kernel. Do NOT try to guess their values.\n\n" <>
       "After the kernel evaluates your code, you will see the result and can write more code.\n" <>
@@ -47138,7 +48006,8 @@ iAdapterBuildPrompt[contextPacket_Association, convState_Association] :=
             AppendTo[parts, "--- Turn " <> ToString[turnNum] <> " ---\n"];
             If[StringQ[code],
               AppendTo[parts, "Proposed:\n```mathematica\n" <>
-                StringTake[code, UpTo[500]] <> "\n```\n"]];
+                (* 2026-12-27: 最後のターンのコードは直す対象なので長く見せる (500 字では肝心の描画の部分が切れていた) *)
+                StringTake[code, UpTo[If[i === Length[detailed], 6000, 500]]] <> "\n```\n"]];
             (* \:30c4\:30fc\:30eb\:30bf\:30fc\:30f3\:306e\:8868\:793a *)
             If[ListQ[turnToolCalls] && Length[turnToolCalls] > 0,
               AppendTo[parts, "Tool calls: " <>
@@ -47231,7 +48100,18 @@ iAdapterBuildPrompt[contextPacket_Association, convState_Association] :=
           "=== Continue Task ===\n" <>
           "Original task: " <> ToString[Lookup[input, "OriginalTask", ""]] <> "\n" <>
           "Based on the results above, write the next Mathematica expression to evaluate,\n" <>
-          "or include [DONE] in your text if the task is complete.\n"],
+          "or include [DONE] in your text if the task is complete.\n" <>
+          (* 2026-12-27 (muse glimmer.nb): 回数の上限を知らないまま探りの式を重ね、完成品を出さずに終わっていた *)
+          With[{rem = Lookup[contextPacket, "RemainingEvaluations", None]},
+            Which[
+              ! IntegerQ[rem], "",
+              rem <= 1,
+                "This is the LAST program that will be evaluated for this task. Write the complete program that produces " <>
+                "the deliverable the user asked for. Not a probe, and not a table of diagnostics. If some data could not be " <>
+                "obtained, build the deliverable from what you have and state what is missing.\n",
+              True,
+                "You can have " <> ToString[rem] <> " more programs evaluated, including this one. Spend at most one on " <>
+                "probing; the last one must produce the deliverable the user asked for.\n"]]],
       
       AssociationQ[input] && Lookup[input, "Type", ""] === "RepairRequest",
         (* RepairRequest: \:30d2\:30f3\:30c8\:3092\:30bf\:30b9\:30af\:3068\:3057\:3066\:8868\:793a\:3002
@@ -47283,7 +48163,9 @@ iAdapterBuildPrompt[contextPacket_Association, convState_Association] :=
         
         If[StringQ[prevCode],
           AppendTo[parts, "\nPrevious code that failed:\n```mathematica\n" <>
-            StringTake[prevCode, UpTo[1000]] <> "\n```\n"]];
+            (* 2026-12-27: 「同じプログラムを直して送り直せ」と求めるので、全文を見せる (旧 1000 字) *)
+            StringTake[prevCode, UpTo[12000]] <>
+            If[StringLength[prevCode] > 12000, "\n(* ... truncated ... *)", ""] <> "\n```\n"]];
         
         If[strategy === "FullReplan",
           AppendTo[parts,
@@ -47770,7 +48652,14 @@ iToolExecMathematica[input_Association, accessSpec_Association,
         iRuntimeMergeResultPrivacy[execResult], accessSpec];
       With[{arInfo = iRuntimeAtRestRefusedSince[arMark]},
         If[AssociationQ[arInfo] && AssociationQ[redacted],
-          redacted = iRuntimeAtRestAnnotateRedacted[redacted, arInfo]]]];
+          redacted = iRuntimeAtRestAnnotateRedacted[redacted, arInfo]]];
+      (* 2026-12-27: 結果の不備の注記 (提案コードの実行と同じ。機密に依存する結果には足さない) *)
+      If[TrueQ[ClaudeCode`$ClaudeBuiltinCallCheck] && AssociationQ[redacted] &&
+          ! TrueQ[Lookup[redacted, "ConfidentialDependent", False]],
+        With[{prob = Quiet @ TimeConstrained[iRuntimeResultProblems[execResult], 5, None]},
+          If[AssociationQ[prob],
+            redacted = iRuntimeAnnotateResultProblems[redacted, prob, {}]]];
+        redacted = iRuntimeAnnotatePlotContents[redacted, execResult]]];
 
     <|"Success"        -> TrueQ[Lookup[execResult, "Success", False]],
       "RawResult"      -> Lookup[execResult, "RawResult", None],
@@ -48091,7 +48980,11 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
           timeoutOpt, execTimeout, mediaFiles,
           (* 2026-12-14 (成績tmp.nb): いま実行した提案の文面と、その結果を LLM に見せたほうがよいか。
              ExecuteProposal / RedactResult が書き、ShouldContinue が読む (下の ShouldContinue の注記) *)
-          turnText = None, turnTextFresh = False, turnNeedsLook = False},
+          turnText = None, turnTextFresh = False, turnNeedsLook = False,
+          (* 2026-12-27: 組み込み関数の呼び出しの検査 (ValidateProposal) と実行結果の不備 (RedactResult)。
+             repairCount はこの adapter が返した修復の回数、callRepairs はそのうち呼び出しの検査の分、callSeen は
+             直前に指摘した不一致。turnDefect は最後の実行の結果に不備があるか、prevFails はそこで失敗した関数 *)
+          repairCount = 0, callRepairs = 0, callSeen = {}, turnDefect = False, prevFails = {}, graceUsed = False},
 
     accessLevel = OptionValue["AccessLevel"];
     secrets     = OptionValue["Secrets"];
@@ -48208,6 +49101,8 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
             <|"Route" -> "CloudLLM", "EffectiveRiskScore" -> accessLevel|>];
           (* \:30c4\:30fc\:30eb\:5b9a\:7fa9\:3092\:6ce8\:5165 *)
           packet["AvailableTools"] = iDefaultToolDefinitions[accessLevel];
+          (* 2026-12-27: 式を実行できる残り回数 (今回を含む)。継続ターンの指示に使う (iAdapterBuildPrompt) *)
+          packet["RemainingEvaluations"] = Max[1, maxCont + 1 - contCount];
           packet
         ]
       ],
@@ -48868,7 +49763,7 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
          \:540c\:69d8\:306b NBValidateHeldExpr \:3092\:5b9f\:884c\:3059\:308b\:3002 *)
       "ValidateProposal" -> Function[{proposal, contextPacket},
         Module[{heldExpr, code, heads, denied, needsApproval,
-                synRepair, typoRepair},
+                synRepair, typoRepair, repairsLeft},
           heldExpr = proposal["HeldExpr"];
           code = Lookup[proposal, "RawCode", ""];
           (* 2026-08-29: syntax / near-miss-symbol repair inputs.
@@ -48880,7 +49775,10 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
           synRepair = If[TrueQ[ClaudeCode`$ClaudeSyntaxRepair],
             With[{s = Lookup[proposal, "SyntaxError", ""]},
               If[StringQ[s], s, ""]], ""];
-          typoRepair = If[TrueQ[ClaudeCode`$ClaudeSyntaxRepair] &&
+          (* 2026-12-27: 修復の予算 (MaxValidationRepairs = 3) を使い切ったあとは差し戻さない (失敗で終わらず、承認の問い合わせになる) *)
+          repairsLeft = With[{n = If[AssociationQ[contextPacket], Lookup[contextPacket, "ValidationRepairsLeft", None], None]},
+            If[IntegerQ[n], Min[n, 3 - repairCount], 3 - repairCount]];
+          typoRepair = If[TrueQ[ClaudeCode`$ClaudeSyntaxRepair] && repairsLeft > 0 &&
               synRepair === "" && StringQ[code] && StringTrim[code] =!= "",
             Quiet @ Check[iWLTypoHeadReport[code], ""], ""];
           (* \:518d\:5b9f\:884c\:7528: \:63d0\:6848\:5f0f\:3092\:5171\:6709\:5909\:6570\:306b\:683c\:7d0d\:3002ValidateProposal \:306f
@@ -48896,6 +49794,7 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
                 True, Missing["NotCaptured"]],
             ClaudeCode`$ClaudeEvalLastProposedExprString =
               Missing["NotCaptured"]];
+          With[{vres =
           Which[
             (* \:30b3\:30fc\:30c9\:30d6\:30ed\:30c3\:30af\:306f\:3042\:308b\:304c parse \:3067\:304d\:306a\:3044 \[RightArrow] \:4fee\:5fa9\:30bf\:30fc\:30f3
                (\:30d0\:30b8\:30a7\:30c3\:30c8 MaxValidationRepairs)\:3002\:65e7\:6765\:306f\:3053\:308c\:3082 TextOnly \:306b
@@ -48950,6 +49849,16 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
                     "ReasonClass" -> "ValidationError",
                     "VisibleExplanation" -> "Validation failed",
                     "SanitizedExpr" -> heldExpr|>];
+                (* 2026-12-27 (muse glimmer.nb): 無いオプション・合わない引数の数は、実行しても式がそのまま返るだけなので、
+                   実行 (と承認の問い合わせ) の前に修復ターンへ回す。Deny は上書きしない。検査で止め続けないよう、
+                   2 回まで・ほかの修復と合わせた予算 (MaxValidationRepairs = 3) の最後の 1 回は実在しない関数にだけ使う・同じ指摘だけなら通す *)
+                With[{cr = iRuntimeBuiltinCallGate[vr, heldExpr, callRepairs, 3 - repairsLeft, callSeen]},
+                  If[AssociationQ[cr],
+                    callRepairs++; callSeen = cr["Keys"];
+                    iClaudeFreezeLog["validate-builtin-call",
+                      StringRiffle[DeleteDuplicates[cr["Keys"][[All, 2]]], ","]];
+                    vr = <|"Decision" -> "RepairNeeded", "ReasonClass" -> "BuiltinCallMismatch",
+                      "VisibleExplanation" -> cr["Text"], "SanitizedExpr" -> heldExpr|>]];
                 (* Permit のときは RouteAdvice を付与 (既存挙動互換) *)
                 If[Lookup[vr, "Decision", "Deny"] === "Permit",
                   With[{vrP = Append[vr, "RouteAdvice" -> Quiet @ Check[
@@ -48964,7 +49873,9 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
                       vrP]],
                   vr]
               ]
-          ]
+          ]},
+            If[AssociationQ[vres] && Lookup[vres, "Decision", ""] === "RepairNeeded", repairCount++];
+            vres]
         ]
       ],
       
@@ -48982,6 +49893,7 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
           turnText = If[AssociationQ[proposal], Lookup[proposal, "TextResponse", None], None];
           turnTextFresh = StringQ[turnText];
           turnNeedsLook = False;
+          turnDefect = False;
           (* Phase C-lite (2026-06-03): ユーザーが承認 UI で明示承認した proposal は
              "UserApproved" -> True が刻まれている (ClaudeApproveProposal が付与)。
              その場合 NBExecuteHeldExpr に ApprovalMode -> "UserApproved" を渡し、
@@ -49280,8 +50192,23 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
                     Lookup[executionResult, "AccessLevelChoice", None], None]},
                 With[{red3 = If[AssociationQ[red2] && AssociationQ[ar],
                     iRuntimeAtRestAnnotateRedacted[red2, ar], red2]},
-                  If[AssociationQ[red3] && AssociationQ[alc],
-                    iALChoiceAnnotateRedacted[red3, alc], red3]]]]]
+                  With[{red4 = If[AssociationQ[red3] && AssociationQ[alc],
+                      iALChoiceAnnotateRedacted[red3, alc], red3],
+                      (* 2026-12-27: 結果の不備 (評価されずに残った描画の式・$Failed・空のグラフ)。注記はモデル向け。
+                         機密に依存する結果 (スキーマだけを渡すとき) は、中身から分かることを足さない *)
+                      prob = If[TrueQ[ClaudeCode`$ClaudeBuiltinCallCheck],
+                        Quiet @ TimeConstrained[iRuntimeResultProblems[executionResult], 5, None], None]},
+                    If[AssociationQ[prob] && AssociationQ[red4],
+                      With[{conf = TrueQ[Lookup[red4, "ConfidentialDependent", False]],
+                          rep = Intersection[Lookup[prob, "Functions", {}], prevFails]},
+                        turnDefect = True; turnNeedsLook = True;
+                        prevFails = If[conf, {}, Lookup[prob, "Functions", {}]];
+                        iClaudeFreezeLog["exec-result-defect", If[conf, "(confidential)", StringRiffle[prevFails, ","]]];
+                        iRuntimeNoteResultProblem[nb, prob, conf];
+                        If[conf, red4, iRuntimeAnnotatePlotContents[iRuntimeAnnotateResultProblems[red4, prob, rep], executionResult]]],
+                      turnDefect = False; prevFails = {};
+                      iRuntimeNoteResultProblem[nb];
+                      If[TrueQ[ClaudeCode`$ClaudeBuiltinCallCheck], iRuntimeAnnotatePlotContents[red4, executionResult], red4]]]]]]]
         ]
       ],
       
@@ -49310,7 +50237,13 @@ ClaudeBuildRuntimeAdapter[nb_, opts:OptionsPattern[]] :=
             needsLook = TrueQ[turnNeedsLook]];
           turnTextFresh = False;
           (* \:4e88\:7b97\:30c1\:30a7\:30c3\:30af *)
-          If[contCount > maxCont, Return[False, Module]];
+          (* 2026-12-27: 最後の結果に不備が残っているときだけ、1 回だけ延ばす (直した式を出す機会を与える)。
+             全体の手数 (MaxTotalSteps = 8) に収まるよう、修復を重ねた依頼では延ばさない *)
+          If[contCount > maxCont,
+            If[TrueQ[turnDefect] && ! graceUsed && maxCont >= 1 && contCount === maxCont + 1 && contCount + repairCount <= 6,
+              graceUsed = True;
+              iClaudeFreezeLog["continue-defect", "one more evaluation: the last result is defective"],
+              Return[False, Module]]];
           (* \:6700\:65b0 Messages \:306e TextResponse \:3092\:78ba\:8a8d *)
           msgs = Lookup[convState, "Messages", {}];
           If[Length[msgs] > 0,
@@ -51910,6 +52843,221 @@ iRuntimeResultNeedsLookQ[execResult_Association] :=
     iRuntimeRawLooksFailedQ[Lookup[execResult, "RawResult", None]]);
 iRuntimeResultNeedsLookQ[_] := False;
 
+(* ---- 実行結果の不備を見つけて、モデルと利用者に伝える (2026-12-27) ----
+   発端 (muse glimmer.nb): 描画の式が評価されずにそのまま返っても、データの取得が $Failed でも、実行は「成功」と数えられ、
+   モデルには中身の無い結果だけが渡っていた。モデルは理由が分からないので FinancialData の引数の形を変えて試し続け、
+   回数を使い切って、利用者には「完了」とだけ表示された。
+   見るのは次の 3 つ (どれも結果の式の形だけで決まる):
+     (1) 評価されずに残った呼び出し: 描画の関数 (…Plot / …Chart / …Histogram)、または実行中にメッセージを出した組み込み関数
+     (2) 結果の中の $Failed / $Aborted
+     (3) 何も描かれていないグラフ (描画の関数が作った Graphics に座標が 1 つも無い)
+   どれかがあるときだけ、提案コードに出てくる関数のメッセージ名 (NBExecuteHeldExpr の MessageNames) を理由として添える。
+   メッセージの引数は使わない (機密の値を含みうる)。添えるのはカーネルが持つ定型文だけ。 *)
+
+(* 評価を遅らせる・値として持ち運ぶ包みの中は見ない (中の呼び出しが評価されていないのは正常) *)
+$iRuntimeInertHeads = Dynamic | Manipulate | Animate | DynamicModule | DynamicWrapper | Button | ActionMenu | Hold | HoldForm |
+  HoldComplete | HoldPattern | Defer | Function | RuleDelayed | Cell | Notebook | CellGroup | DocumentNotebook | CompiledFunction |
+  InterpolatingFunction | Inactivate | FormObject | FormFunction | APIFunction;
+(* メッセージを出していても、結果に残っているのが普通の頭 (値として正しい) *)
+$iRuntimeValueHeads = {"General", "OptionValue", "Plus", "Times", "Power", "List", "Rule", "RuleDelayed", "Set", "SetDelayed", "Slot",
+  "Integrate", "Sum", "Product", "Limit", "DSolve", "Solve", "Reduce", "RSolve", "Derivative", "Inactive", "Style", "Row"};
+
+iRuntimeShortName[full_String] := Last[StringSplit[full, "`"]];
+iRuntimePlotNameQ[n_String] := StringEndsQ[n, "Plot" | "Plot3D" | "Chart" | "Chart3D" | "Histogram" | "Histogram3D"];
+
+(* メッセージの定型文 (引数の場所は <1>, <2>)。その記号に無ければ General の同じタグ *)
+iRuntimeMessageTemplate[full_String, tag_String] :=
+  Module[{t},
+    t = Quiet @ ToExpression[full, InputForm, Function[s, MessageName[s, tag], HoldAllComplete]];
+    If[! StringQ[t], t = Quiet @ MessageName[General, tag]];
+    If[! StringQ[t], "",
+      StringTake[StringReplace[t, {"\n" -> " ", "`" ~~ d : DigitCharacter .. ~~ "`" :> "<" <> d <> ">"}], UpTo[180]]]];
+iRuntimeMessageTemplate[___] := "";
+
+(* 通信の失敗のタグ。引数を変えても直らない *)
+$iRuntimeDownloadTags = {"dlfail", "conopen", "invhttp"};
+(* 戻り値の形を取り違えやすい関数の注記 (実機で確かめたものだけを載せる) *)
+$iRuntimeFunctionNotes = <|
+  "FinancialData" -> "FinancialData[ticker, \"Close\", {start, end}] returns a TimeSeries, not a list: read it with ts[\"Path\"], and do not " <>
+    "reject it with ListQ or MatchQ. An unknown ticker gives Missing[...]; a property or argument form it does not know " <>
+    "leaves the call unevaluated without any message (the property is \"AdjustedClose\", not \"AdjClose\"). Prices of stocks and " <>
+    "ETFs are Quantity objects with a currency, only indices are plain numbers: NumericQ is False for them, so a NumericQ filter " <>
+    "drops the whole series. Use QuantityMagnitude[ts][\"Path\"], which works for both. Write start and end as plain lists " <>
+    "({2007, 1, 1}) or \"2007-01-01\" strings."|>;
+
+(* 大きな結果 (2026-12-27、muse glimmer2.nb)。描画に失敗した式はデータを丸ごと抱えて残るので、失敗したときほど大きい (実機:
+   39 MB)。30 MB を超える結果を見ずに通していたため、いちばん伝えるべき失敗がモデルにも利用者にも伝わらなかった。
+   30 MB を超えたら、数値だけの配列と 1000 個を超える並び (データ) は中を見ずに印に置き換え、深さ 8 までを見る
+   (描画の式・$Failed は浅い所にある。全部をたどると 60 MB ほどで 5 秒を超え、また何も伝わらなくなる)。
+   時間は呼び出し側の TimeConstrained が抑える *)
+$iRuntimeBigResultBytes = 3*10^7;
+iRuntimeResultSkeleton[h_HoldComplete] :=
+  With[{big = ByteCount[h] > $iRuntimeBigResultBytes},
+    With[{depth = If[big, 8, Infinity],
+        s = If[big, h /. x_List /; Length[Unevaluated[x]] > 1000 || Developer`PackedArrayQ[Unevaluated[x]] :> "iRuntimeHeldPart", h]},
+      (* 取り除いた所には印を残す: 円グラフのように部品が Dynamic に入っているグラフを「空」と数えないため *)
+      {Replace[s, $iRuntimeInertHeads[___] :> "iRuntimeHeldPart", {1, depth}], depth}]];
+
+iRuntimeResultProblems[execResult_Association] :=
+  Module[{held = Lookup[execResult, "HeldExpr", None], hraw, seen, depth, names, msgs, msgHeads, left, nFail, nEmpty,
+      lines = {}, ja = {}, en = {}, fails, tagsOf},
+    If[! MatchQ[held, HoldComplete[_]] || ! TrueQ[Lookup[execResult, "Success", False]] ||
+        ! KeyExistsQ[execResult, "RawResult"], Return[None, Module]];
+    (* Lookup の戻り値は評価済み。以後は HoldComplete の中だけで見る *)
+    hraw = With[{r = Lookup[execResult, "RawResult", None]}, HoldComplete[r]];
+    {seen, depth} = iRuntimeResultSkeleton[hraw];
+    names = iCodeExtractSymbolNames[held];
+    If[! ListQ[names], names = {}];
+    msgs = Select[Lookup[execResult, "MessageNames", {}],
+      AssociationQ[#] && StringQ[Lookup[#, "Symbol", None]] && StringQ[Lookup[#, "Tag", None]] &&
+        MemberQ[names, iRuntimeShortName[#["Symbol"]]] &&
+        ! MemberQ[{"General", "OptionValue"}, iRuntimeShortName[#["Symbol"]]] &];
+    msgHeads = Complement[iRuntimeShortName[#["Symbol"]] & /@ msgs, $iRuntimeValueHeads, $iWLCallDisplayHeads,
+      Keys[$iWLCallCheckSkip]];
+    left = DeleteDuplicates @ Cases[seen,
+      h_[___] /; iWLHeldSystemQ[h] && (MemberQ[msgHeads, SymbolName[Unevaluated[h]]] ||
+          (iRuntimePlotNameQ[SymbolName[Unevaluated[h]]] && MemberQ[names, SymbolName[Unevaluated[h]]])) :>
+        SymbolName[Unevaluated[h]], {1, depth}, Heads -> True];
+    nFail = Count[seen, $Failed | $Aborted, {1, depth}];
+    nEmpty = Length @ Cases[seen,
+      Graphics[p_, o___] /; ! FreeQ[HoldComplete[o], "PlotGraphics"] &&
+          FreeQ[Unevaluated[p], {_?NumericQ, _?NumericQ} | "iRuntimeHeldPart"] :> 1,
+      {1, depth}];
+    If[left === {} && nFail === 0 && nEmpty === 0, Return[None, Module]];
+    tagsOf[n_] := StringRiffle[DeleteDuplicates[
+      n <> "::" <> #["Tag"] & /@ Select[msgs, iRuntimeShortName[#["Symbol"]] === n &]], ", "];
+    Scan[Function[n, With[{tg = tagsOf[n]},
+        AppendTo[lines, n <> "[...] came back unevaluated."];
+        AppendTo[ja, n <> " が評価されずにそのまま返りました" <> If[tg === "", "", " (" <> tg <> ")"]];
+        AppendTo[en, n <> " came back unevaluated" <> If[tg === "", "", " (" <> tg <> ")"]]]],
+      Take[left, UpTo[5]]];
+    If[nFail > 0,
+      AppendTo[lines, "$Failed appears " <> ToString[nFail] <> " time(s) in the result."];
+      AppendTo[ja, "結果の中に $Failed が " <> ToString[nFail] <> " 個あります"];
+      AppendTo[en, "$Failed appears " <> ToString[nFail] <> " time(s) in the result"]];
+    If[nEmpty > 0,
+      AppendTo[lines, ToString[nEmpty] <> " plot(s) contain no data at all (only empty axes)."];
+      AppendTo[ja, "データが 1 つも描かれていないグラフがあります"];
+      AppendTo[en, "a plot shows no data at all"]];
+    Scan[Function[m,
+        AppendTo[lines, "Message " <> iRuntimeShortName[m["Symbol"]] <> "::" <> m["Tag"] <> " (" <>
+          ToString[Lookup[m, "Count", 1]] <> "x): " <> iRuntimeMessageTemplate[m["Symbol"], m["Tag"]] <>
+          If[MemberQ[$iRuntimeDownloadTags, m["Tag"]],
+            " This is a failed download, not a wrong argument: other argument forms will fail the same way.", ""]]],
+      Take[msgs, UpTo[6]]];
+    fails = Union[left, If[nFail > 0 || nEmpty > 0, iRuntimeShortName[#["Symbol"]] & /@ msgs, {}]];
+    (* 2026-12-27 実機: 形の判定 (MatchQ 等) で捨てられたデータは、メッセージを残さずに空のグラフになる *)
+    If[nEmpty > 0 && msgs === {},
+      AppendTo[lines, "No function of your program issued a message. A type test in the program (ListQ, MatchQ, Check, Select) " <>
+        "probably threw the data away. Look at Head and Short of the raw data, and show what was dropped."]];
+    lines = Join[lines, Lookup[$iRuntimeFunctionNotes, Intersection[names, Keys[$iRuntimeFunctionNotes]]]];
+    <|"Lines" -> lines, "Functions" -> fails, "Ja" -> ja, "En" -> en,
+      "Downloads" -> DeleteDuplicates[iRuntimeShortName[#["Symbol"]] & /@ Select[msgs, MemberQ[$iRuntimeDownloadTags, #["Tag"]] &]]|>];
+iRuntimeResultProblems[___] := None;
+
+(* モデルへ渡す注記。repeated は直前の実行でも失敗していた関数 *)
+iRuntimeResultProblemNote[prob_Association, repeated_List] :=
+  "[Runtime check] The evaluation finished, but the result is defective:\n" <>
+  StringRiffle["  - " <> # & /@ Lookup[prob, "Lines", {}], "\n"] <> "\n" <>
+  "Do not present this as the finished answer. Fix the cause in the next program.\n" <>
+  (* 2026-12-27 実機: 日付の書き方の誤り (FinancialData::notdate) が 2 回続いただけで「もう試すな」と伝え、モデルが取れるデータを
+     諦めた。別の手段を勧めるのは通信の失敗のときだけにし、引数の誤りなら直させる *)
+  With[{down = Intersection[repeated, Lookup[prob, "Downloads", {}]], wrong = Complement[repeated, Lookup[prob, "Downloads", {}]]},
+    If[down === {}, "",
+      StringRiffle[Take[down, UpTo[3]], ", "] <> " failed in the previous evaluation too. Do not probe it again. Get the data " <>
+      "another way (for example the web_search tool), or tell the user plainly that it could not be obtained. Never invent " <>
+      "values: when you embed numbers, name their source.\n"] <>
+    If[wrong === {}, "",
+      StringRiffle[Take[wrong, UpTo[3]], ", "] <> " failed in the previous evaluation too, because of its arguments and not because " <>
+      "the data is out of reach. Correct the arguments with the simplest documented form, and leave out only what stays unknown " <>
+      "(for example one ticker).\n"]];
+iRuntimeResultProblemNote[___] := "";
+
+iRuntimeAnnotateResultProblems[red_Association, prob_Association, repeated_List] :=
+  With[{note = iRuntimeResultProblemNote[prob, repeated]},
+    Join[red, <|
+      (* 評価されずに残った大きな式の文字表示は、指数の段の空白ばかりになる (実機: 6000 字のほとんど)。詰めて渡す *)
+      "RedactedResult" -> note <> "\nResult:\n" <>
+        StringReplace[ToString[Lookup[red, "RedactedResult", ""]], RegularExpression[" {12,}"] -> "  "],
+      "Summary" -> "[defective result: " <> StringRiffle[Take[Lookup[prob, "En", {}], UpTo[2]], "; "] <> "] " <>
+        ToString[Lookup[red, "Summary", ""]],
+      "ResultProblems" -> Lookup[prob, "Functions", {}]|>]];
+iRuntimeAnnotateResultProblems[red_, ___] := red;
+
+(* グラフの中身の要約 (2026-12-27)。モデルに見えるグラフは「-Graphics-」という文字だけなので、系列が 1 つしか無い・
+   点が 5 つしか無い・期間が違う、に自分では気付けない (実機: 各系列の最後の 1 点だけを描いて完成とした)。
+   線と点の数と座標の範囲だけを添える。機密に依存する結果には、呼び出し側で足さない *)
+iRuntimeNumText[x_] := ToString[If[x == 0, 0, N[Round[x, 10^(Floor[Log10[Abs[x]]] - 3)]]], InputForm];
+iRuntimePlotCoordQ[p_] := MatrixQ[p, NumericQ] && Last[Dimensions[p]] === 2;
+iRuntimePlotFact[prims_, dateQ_, logQ_] :=
+  Module[{ln, pt, all, xr, yr, xt},
+    ln = Cases[prims, Line[p_, ___] :> Which[iRuntimePlotCoordQ[p], {p}, ListQ[p], Select[p, iRuntimePlotCoordQ], True, {}], {0, Infinity}];
+    pt = Cases[prims, Point[p_, ___] :> Which[iRuntimePlotCoordQ[p], p, iRuntimePlotCoordQ[{p}], {p}, True, Nothing], {0, Infinity}];
+    ln = DeleteCases[Join @@ ln, {}];
+    If[ln === {} && pt === {}, Return["", Module]];
+    all = Join @@ Join[ln, pt];
+    {xr, yr} = {MinMax[all[[All, 1]]], MinMax[all[[All, 2]]]};
+    xt = If[dateQ && First[xr] > 10^8, DateString[#, "ISODate"] & /@ xr, iRuntimeNumText /@ xr];
+    StringRiffle[DeleteCases[{
+      If[ln === {}, "", ToString[Length[ln]] <> " line(s) with " <> StringRiffle[ToString /@ Length /@ Take[ln, UpTo[8]], ", "] <>
+        If[Length[ln] > 8, ", ...", ""] <> " points"],
+      If[pt === {}, "", ToString[Length[pt]] <> " point set(s) with " <> StringRiffle[ToString /@ Length /@ Take[pt, UpTo[8]], ", "] <>
+        If[Length[pt] > 8, ", ...", ""] <> " points"],
+      "x from " <> First[xt] <> " to " <> Last[xt],
+      If[logQ, "", "y from " <> iRuntimeNumText[First[yr]] <> " to " <> iRuntimeNumText[Last[yr]]]}, ""], "; "]];
+iRuntimePlotContents[execResult_Association] :=
+  Module[{held = Lookup[execResult, "HeldExpr", None], hraw, gs, names, dateQ, logQ, facts},
+    If[! MatchQ[held, HoldComplete[_]] || ! TrueQ[Lookup[execResult, "Success", False]] ||
+        ! KeyExistsQ[execResult, "RawResult"], Return["", Module]];
+    hraw = With[{r = Lookup[execResult, "RawResult", None]}, HoldComplete[r]];
+    If[ByteCount[hraw] > 3*10^7, Return["", Module]];
+    hraw = Replace[hraw, $iRuntimeInertHeads[___] :> "iRuntimeHeldPart", {1, Infinity}];
+    names = iCodeExtractSymbolNames[held]; If[! ListQ[names], names = {}];
+    dateQ = AnyTrue[names, StringStartsQ[#, "Date" | "TradingChart" | "CandlestickChart"] &];
+    logQ = AnyTrue[names, iRuntimePlotNameQ[#] && StringContainsQ[#, "Log"] &];
+    gs = Take[Cases[hraw, Graphics[p_, o___] /; ! FreeQ[HoldComplete[o], "PlotGraphics"] :> HoldComplete[p], {1, Infinity}], UpTo[4]];
+    facts = Map[Function[h, If[FreeQ[h, GraphicsComplex], iRuntimePlotFact[First[h], dateQ, logQ], ""]], gs];
+    facts = MapIndexed[If[#1 === "", Nothing, "plot " <> ToString[First[#2]] <> ": " <> #1] &, facts];
+    If[facts === {}, "",
+      "[Plot contents] " <> StringRiffle[facts, "\n"] <>
+        (* 2026-12-27: 描けていても、値の形を取り違えて一部の系列が黙って落ちていることがある (実機: 依頼の主役の ETF だけ無い) *)
+        StringJoin["\nNote: " <> # & /@ Lookup[$iRuntimeFunctionNotes, Intersection[names, Keys[$iRuntimeFunctionNotes]]]] <>
+        "\nCompare the number of series, the points per series and the ranges with what the user asked for. If they match and nothing " <>
+        "else is missing, the task is complete: answer with text only and [DONE], and do not send the program again."]];
+iRuntimePlotContents[___] := "";
+iRuntimeAnnotatePlotContents[red_Association, exec_] :=
+  With[{t = Quiet @ TimeConstrained[iRuntimePlotContents[exec], 5, ""]},
+    If[! StringQ[t] || t === "" || TrueQ[Lookup[red, "ConfidentialDependent", False]], red,
+      Append[red, "RedactedResult" -> ToString[Lookup[red, "RedactedResult", ""]] <> "\n" <> t]]];
+iRuntimeAnnotatePlotContents[red_, _] := red;
+
+(* 利用者への知らせ。ノートブックごとに「最後の実行の不備」だけを持ち、次の実行がきれいなら消える *)
+If[! AssociationQ[$iRuntimeResultNotices], $iRuntimeResultNotices = <||>];
+iRuntimeNoteResultProblem[nb_, prob_Association, confidential_] := (
+  $iRuntimeResultNotices = Append[KeyDrop[$iRuntimeResultNotices, Key[nb]],
+    (* 機密に依存する結果では、結果から分かる中身 (個数など) を書かない: ノートブックの文はあとで LLM に渡りうる *)
+    nb -> If[TrueQ[confidential], <|"Ja" -> {}, "En" -> {}|>, KeyTake[prob, {"Ja", "En"}]]];
+  If[Length[$iRuntimeResultNotices] > 8, $iRuntimeResultNotices = Take[$iRuntimeResultNotices, -8]];
+  Null);
+iRuntimeNoteResultProblem[nb_, ___] := ($iRuntimeResultNotices = KeyDrop[$iRuntimeResultNotices, Key[nb]]; Null);
+
+iRuntimeResultNoticeText[n_Association] := iL[
+  "⚠ 最後に実行した式の結果に不備が残っています" <>
+    If[Lookup[n, "Ja", {}] === {}, "。", ": " <> StringRiffle[n["Ja"], "、"] <> "。"] <>
+    "モデルが直しきれないまま終わりました。続けて直すときは ContinueEval[] を評価してください。",
+  "⚠ The result of the last evaluated program is still defective" <>
+    If[Lookup[n, "En", {}] === {}, ".", ": " <> StringRiffle[n["En"], "; "] <> "."] <>
+    " The model ended without fixing it. Evaluate ContinueEval[] to go on."];
+iRuntimeResultNoticeText[_] := "";
+
+(* 知らせを 1 回だけ書いて消す。書いたら True *)
+iRuntimeFlushResultNotice[nb_] :=
+  With[{n = Lookup[$iRuntimeResultNotices, Key[nb], None]},
+    $iRuntimeResultNotices = KeyDrop[$iRuntimeResultNotices, Key[nb]];
+    If[AssociationQ[n],
+      Quiet @ Check[NBAccess`NBWritePrintNotice[nb, iRuntimeResultNoticeText[n], RGBColor[0.8, 0.5, 0]], Null]; True,
+      False]];
+
 iRuntimeUndefinedHeadCallInfo[held_HoldComplete, result_] :=
   Module[{h, name, full, cands},
     h = Quiet @ Check[Head[result], None];
@@ -52625,6 +53773,8 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
                 CellTags -> "claudecode-notice"]]]]];
         (* 2026-12-04: 失敗したターンでも、暗号化したデータを読めなかった実行があれば案内を出す *)
         Quiet @ Check[iRuntimeFlushAtRestNotices[nb], Null];
+        (* 2026-12-27: 失敗の表示が上に出ているので、結果の不備の知らせは捨てる *)
+        Quiet @ iRuntimeNoteResultProblem[nb];
 
         (* Phase 29 (2026-05-13): \:30bf\:30a4\:30e0\:30a2\:30a6\:30c8\:6642\:306f\:5b9f\:884c\:3055\:308c\:305f\:30b3\:30fc\:30c9\:3068\:8abf\:67fb\:30dc\:30bf\:30f3\:3092\:8868\:793a\:3002
            Imai \:5148\:751f\:6307\:91dd: \:300c\:77e5\:308a\:305f\:3044\:306e\:306f\:5b9f\:969b\:306b\:30bf\:30a4\:30e0\:30a2\:30a6\:30c8\:3057\:305f\:30b3\:30fc\:30c9\:300d *)
@@ -53105,6 +54255,9 @@ iRuntimeDisplayResult[nb_NotebookObject, tag_String,
        自動では評価し直さない: 二重実行と、所有者の知らないうちの問い合わせを避ける。 *)
     AppendTo[queue, Function[
       Quiet @ Check[iRuntimeFlushAtRestNotices[nb], Null]]];
+    (* 2026-12-27: 結果に不備を残したまま終わったら知らせる (「完了」とだけ表示しない) *)
+    AppendTo[queue, Function[
+      Quiet @ Check[iRuntimeFlushResultNotice[nb], Null]]];
 
     (* \:30af\:30ea\:30fc\:30f3\:30a2\:30c3\:30d7 \[LongDash] mark only the cells THIS turn writes
        (identity diff vs the pre-write snapshot), not a positional count range,

@@ -18,7 +18,7 @@ Block[{$CharacterEncoding = "UTF-8"}, Get["ClaudeDirectives.wl"]]
 
 ### $ClaudeRoleDefaultModels
 型: Association, Role -> {provider, model} tuple
-Role 別の既定モデル。ClaudeOrchestrator が worker spawn 時に参照する想定。
+Role 別の既定モデル。Model を指定しないとき、ClaudeOrchestrator が worker の送り先を決めるのに使う。ローカル以外の provider は CLI で動く (課金 API へは振らない)。ローカルの {provider, model} は、起動時の $ClaudeModel がローカルならそのモデル、そうでなければ $ClaudePrivateModel で動く。表のモデルをそのまま使わせるには {provider, model, url} と URL まで書く。
 
 ### $ClaudeSkillRolePolicy
 型: Association, Role -> {prefer skill name...}

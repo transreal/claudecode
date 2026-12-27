@@ -68,6 +68,7 @@ Claude Directives/
     snapshot-lifecycle-and-diff/ SourceVault Stage 8 の snapshot lifecycle + vN diff 設計。page-hashes.json 活用、lazy passive consumer による Bundle 自動 stale 化、events/source-events.jsonl event log
     nbauthorize-2-stage-decisions/ SourceVault Stage 6d の NBAuthorize 2 段階統合設計。SourceVaultExtract に sendDecision + persistDecision、SourceVaultContext は RequireApproval も block、iSpecFromClaim、AccessDecisions レスポンス
     compiled-registry-and-seed/  SourceVault Stage 6b の Compiled Registry + Seed bootstrap 設計。seeds/ + compiled/{public,private}/、SourceVaultLookup / Resolve / ClaudeResolveModel、優先順位 sort、Stage 1 旧定義削除の経緯
+    slide-notebook-from-papers/ 論文の一覧の「＋ スライドNB」で作ったプロジェクトを、指示書に沿って仕上げる手順と、指示書・起動文のひな形
     notebook-management-extraction/ SourceVault Stage 9 P0 + P1 の Notebook 拡張設計。Safe parse (HoldComplete + whitelist)、TodoItem 抽出、TaggingRules > StrikeThrough 優先順位、Header / Todo 状態の独立保存、7 種 lint、deterministic FindNotebooks クエリ、SourceVaultMarkTodo、SourceVaultNotebookSummary、mtime cache、MakeExpression 第一選択化
     sourcevault-sync-relink-uuid/ SourceVault の notebook source 鮮度管理・移動追跡・UUID 同定 (notebook-management-extraction から分離)。SourceVaultSync (mtime 鮮度トークン)、SourceVaultRelinkSources (UUID / 内容ハッシュ / ファイル名の 3 段照合、シンボリックパス解決で別 PC のパス差を誤検出しない)、Notebook UUID 埋め込み (TaggingRules、非破壊)
     nbaccess-semantic-api/      NBAccess Stage 9 P1 で追加された semantic API 7 個 (NBReadHeader / NBReadTodos / NBFindCellByPredicate + 書き込み系 4 個) の設計詳細。FrontEnd 不要のファイル直接編集、AccessLevel RBAC + DryRun、CellPath、Header フィルタ、NBReadHeader 3 経路 fallback、罠 #26-#28 対応

@@ -1797,10 +1797,10 @@ ClaudeBackendAvailableQ[{"lmstudio", Automatic}, "Refresh" -> True]
 
 #### クラウド provider のディレクティブオンデマンドツールループ（$ClaudeCloudToolLoop）
 
-SourceVault がロードされている場合、`openai` / `zai` / `kimi` の API モデルも、LM Studio（mcp/sourcevault 経由）や Codex（AGENTS.md index 経由）と同様に、ルール・スキルをオンデマンドで取得できるクライアント側ツールループ経由で動作します（2026-09-08 追加）。
+SourceVault がロードされている場合、`zai` / `kimi` の API モデルも、LM Studio（mcp/sourcevault 経由）や Codex（AGENTS.md index 経由）と同様に、ルール・スキルをオンデマンドで取得できるクライアント側ツールループ経由で動作します（2026-09-08 追加）。`openai` は 2026-12-23 から既定では対象外です。OpenAI の Chat Completions が推論モデルへのツール付きの依頼を拒否する（HTTP 400）ためで、ツールなしで送り、ルールは本文をプロンプトに入れます。`$ClaudeCloudToolLoop = True` にすると対象に戻ります。
 
 ```mathematica
-(* 既定 Automatic: SourceVault がロードされていれば有効 *)
+(* 既定 Automatic: SourceVault がロードされていれば zai / kimi で有効 (openai は True のときだけ) *)
 $ClaudeCloudToolLoop = Automatic   (* Automatic | True | False *)
 
 (* ツールループで公開する SourceVault MCP ツール（既定） *)

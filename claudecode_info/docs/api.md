@@ -337,13 +337,31 @@ $ClaudeLMStudioModelTemperatures["qwen3.6*"] = 0.6;   (* ワイルドカード�
 $ClaudeLMStudioModelTemperatures["gpt-oss-20b"] = None; (* このモデルは送らない *)
 ```
 
+### $ClaudeModelCallProfiles / ClaudeModelCallProfile[model] (2026-12-27)
+モデルごとの呼び出し方の違い (サンプリング値・思考の深さの伝え方・履歴の扱い) をまとめた表と、その解決結果を見る関数。送る本文を組む全経路 (同期 / 非同期のツールループ、調べる係、1 往復だけの `/v1/chat/completions`、画像付き、`/api/v1/chat`、PS1) が、送る直前に `iModelCallApply[body, effort]` でこの表を当てる。表に無いモデルの本文は変わらない。
+- `$ClaudeModelCallProfiles` (Association, 初期値 `<||>`): 所有者の上書き。キーはモデル ID かワイルドカード (照合規則は `$ClaudeLMStudioModelTemperatures` と同じ)。値は組み込みのプロファイルに重ねる項目だけを書く。`None` なら組み込みのプロファイルを使わない。
+- `ClaudeModelCallProfile[model]` / `ClaudeModelCallProfile[{provider, model}]` → `<|"Model", "Sampling", "Effort", "EffortChannel", "EffortText", "ThinkingOff", "HistoryReasoning", "MaxTokens"|>` (いま実際に送る値)
+
+| 項目 | 値 | Muse Glimmer (`"*muse-glimmer*"`) | 表に無いモデル |
+|---|---|---|---|
+| `"Sampling"` | 足す値。本文に既にある値は上書きしない | temperature 1.0 / top_p 0.95 / top_k 64 / min_p 0 / repeat_penalty 1.0 | None (`$ClaudeLMStudioModelTemperatures`・`$ClaudeLMStudioSamplingParams`) |
+| `"Effort"` | `"Channel"` -> `"Parameter"` (API の引数) / `"SystemText"` (先頭の system 文に `"Text"` を書く)。`"Levels"`・`"Default"`・`"CanDisable"` | `Reasoning strength: N.` (low 8 / medium 32 / high 256 / xhigh・max 512、off も 8)、既定 medium、思考は切れない | `"Parameter"` |
+| `"HistoryReasoning"` | `"Keep"` / `"Drop"` (前の往復の `reasoning_content` を送る本文から外す。保持している会話は変えない) | `"Drop"` | `"Keep"` |
+
+段の優先順位: 呼び出しの指定 > `$ClaudeLocalToolLoopReasoningEffort` (ツールループ) > `$ClaudeLMStudioReasoning` > パレットの Effort (`$ClaudeLMStudioModelReasoning`) > `"Default"`。思考だけで出力上限を使い切ったときの再試行は `"none"` (Glimmer では 8)。
+```wl
+ClaudeModelCallProfile["muse-glimmer-1.5-30b"]                                          (* いま送る値を見る *)
+$ClaudeModelCallProfiles["*muse-glimmer*"] = <|"Effort" -> <|"Default" -> "high"|>|>;   (* パレットの指定が無いときの段 *)
+```
+Glimmer の値の根拠 (LM Studio 0.4.29 で確認): LM Studio は `reasoning_effort`・`reasoning`・`chat_template_kwargs` をこのモデルのテンプレートに渡さず、常に 512 で考える。指定が無いと repeat_penalty 1.1 と min_p 0.05 を使う。履歴の `reasoning_content` は制御用の記号ごと本文に混ざって壊れる。
+
 ### $ClaudeLMStudioIncludeToolTrace
 型: Boolean, 初期値: False
 True で iQueryLMStudioChat の戻り値先頭に tool_call のトレース (ツール名・引数・結果先頭) を付加する。デバッグ用。
 
 ### $ClaudeLMStudioSamplingParams
 型: Association | None
-/api/v1/chat に送るサンプリング設定。既定は Qwen3 系推奨値 (temperature=0.6, top_p=0.95, top_k=20, min_p=0)。キー: "temperature", "top_p", "top_k", "min_p", "repeat_penalty"。None で送らない。
+/api/v1/chat に送るサンプリング設定 (`"Sampling"` を持つ呼び出しプロファイルのモデルには使わない)。既定は Qwen3 系推奨値 (temperature=0.6, top_p=0.95, top_k=20, min_p=0)。キー: "temperature", "top_p", "top_k", "min_p", "repeat_penalty"。None で送らない。
 
 ### $ClaudeLMStudioMaxOutputTokens
 型: Integer | None | Automatic
@@ -835,17 +853,34 @@ True でツールループの各往復の結果サマリーをセルに表示す
 
 ### $ClaudeLocalToolLoopMaxCompletionTokens / $ClaudeLocalToolLoopReasoningEffort (2026-09-09)
 思考暴走ガード。実機 (qwen3.8-27b, LM Studio) で「光子の二重スリット実験のシミュレーションコード」が reasoning 22,430 tok (10.8 tok/s で約 35 分) を吐き続けて本文もツール呼び出しも無いまま 40K 文脈に達し、DAG は 30 分 (`$LLMGraphDAGMaxJobSeconds`) で kill された。
-- `$ClaudeLocalToolLoopMaxCompletionTokens` (既定 8192): ループの全往復に `max_tokens` として送る (思考トークンも数える)。None で無効。
+- `$ClaudeLocalToolLoopMaxCompletionTokens` (既定 8192): ループの全往復に出力上限として送る (思考トークンも数える)。項目名は送り先で変わり、api.openai.com へは `max_completion_tokens`、それ以外 (ローカルサーバー・z.ai・Kimi) へは `max_tokens` (2026-12-23: OpenAI は推論モデルで `max_tokens` を HTTP 400 で拒否する。`iToolLoopTokenLimitKey`)。None で無効。
 - `$ClaudeLocalToolLoopReasoningEffort`: Automatic (provider ごとに解決: lmstudio はパレット秘密モデル effort が「off」なら `"none"`、それ以外は `iResolveLMStudioReasoning`; freetoken は `iResolveFreeTokenReasoning`) / None (送らない) / `"none"` 等の文字列 (全往復に強制)。値は `/v1/chat/completions` の語彙 (none / minimal / low / medium / high / xhigh) に正規化する — `/api/v1/chat` 用の `"on"` を送ると LM Studio が 400 (`Invalid 'reasoning_effort' value: 'on'`) を返すため、off→none、on→送らない。
 - 往復が `finish_reason: "length"` かつ本文空かつツール呼び出し無し (= 出力予算を思考で使い切った) なら、`reasoning_effort: "none"` と「長考せず今すぐ回答せよ」の `[System]` メッセージで **1 回だけ再試行**し、それでも同じなら Error (同期は `Error: ...` 文字列、非同期ジョブは Failed) で即座に返る。freeze log `toolloop-thinking-exhausted-retry`。
 - DAG の max-lifetime / stall kill は `toolLoopId` を持つノードの URLSubmit タスクも `TaskAbort`+`TaskRemove` する (`dag-kill-toolloop`)。これが無いと LM Studio は切断を検知せず、ジョブ死亡後も往復の最後まで生成を続けてスロットを塞ぐ。
+
+### $ClaudeToolLoopBackgroundTools
+型: Automatic | True | False, 初期値: Automatic
+ローカル LLM のツールループで、ツールの時間のかかる部分を FE のカーネルの外 (作業用サブカーネルと URLSubmit の非同期通信) で行うか。Automatic はフロントエンドがあるときだけ行い、True は常に行い、False は従来どおり同じカーネルで続けて実行する。ジョブ開始時に判定して固定する。
+行うときは、1 応答の複数のツール呼び出しを 1 件ずつ別の tick で進める。横断検索の各アダプタ、メール / OOPS / KB の本体、HTML の本文抽出は作業用カーネルで行い、web の検索・取得の通信待ちは URLSubmit で行う。リリースゲート・関所・来歴の記録は従来どおりこのカーネルで行う。作業用カーネルが使えないときは、同じ仕事をこのカーネルで 1 つずつ別の tick で行い (1 つ 20 秒まで)、理由を 1 時間に 1 回だけ画面に知らせる。freeze log には toolloop-tool-start / toolloop-tool-end を残す。
+
+### $ClaudeToolWorkerIdleMinutes
+型: Number, 初期値: 30
+ツールループの作業用カーネル (約 1 GB) を使い終えてから閉じるまでの分数。閉じても、次に必要になったときに起こし直す。
+
+### ClaudeToolWorkerStatus[] → Association
+ツールループの作業用カーネルの状態 <|"Phase", "Alive", "Queue", "Job", "LastBoot", "Recent"|> を返す。Phase は "Off" / "Starting" / "Booting" / "Ready" / "Busy"。
+
+### ClaudeToolWorkerStop[]
+ツールループの作業用カーネルを閉じる。積まれていた仕事は「使えない」として返り、呼び出し側が自分のカーネルで行う。起動失敗でとめていた 10 分間の禁止も解く。
 
 ### $ClaudeEvalToolIntegrations
 型: List, 初期値: {"mcp/sourcevault"}
 ContextPlan の ToolDefinitions ゲート (Mode -> "None") が効いている間でも LM Studio へ渡してよい integrations の許可リスト。ゲートは「mcp/exa のツールスキーマ (約31Kトークン) を ClaudeEval の通常送信で毎回送らない」ためのもので、これが無いと sourcevault まで一律に締め出されパレットの対話セルから MCP がまったく使えなくなる。{} にすると従来どおり全抑止。個別呼び出しの Integrations -> {...} はこのゲートより優先される。
 
 ### $ClaudeCloudToolLoop (2026-09-08)
-型: Automatic | True | False (既定 Automatic = SourceVault ロード時に有効)。OpenAI 互換クラウド provider (openai / zai / kimi) にも同じループを回すが、モデルに見せる・実行できるツールは **`$ClaudeCloudToolLoopTools` のみ** (既定 `{"sourcevault_directives", "sourcevault_directive_body"}` = CLAUDE.md/rules/skills、PrivacyLevel 0.0)。SourceVault のデータツール (メール・セッションログ・ノート) はスキーマにも載らず、実行時の許可リスト (`iExecSourceVaultToolCall`) でも拒否される。ディレクティブ一覧の絶対パスはクラウド向け結果から除去する。同期 (`iQueryViaAPI` の openai/zai/kimi 分岐)、非同期 fallback (`iStartFallbackAsync`)、RT-Async (`QueryProviderAsync`) の 3 経路で有効。ツールループの往復には `SystemPrompt` オプションを `role:"system"` として載せられる。
+型: Automatic | True | False (既定 Automatic = SourceVault ロード時に zai / kimi で有効、openai では無効)。OpenAI 互換クラウド provider (zai / kimi、True のときは openai も) にも同じループを回すが、モデルに見せる・実行できるツールは **`$ClaudeCloudToolLoopTools` のみ** (既定 `{"sourcevault_directives", "sourcevault_directive_body"}` = CLAUDE.md/rules/skills、PrivacyLevel 0.0)。SourceVault のデータツール (メール・セッションログ・ノート) はスキーマにも載らず、実行時の許可リスト (`iExecSourceVaultToolCall`) でも拒否される。ディレクティブ一覧の絶対パスはクラウド向け結果から除去する。同期 (`iQueryViaAPI` の openai/zai/kimi 分岐)、非同期 fallback (`iStartFallbackAsync`)、RT-Async (`QueryProviderAsync`) の 3 経路で有効。ツールループの往復には `SystemPrompt` オプションを `role:"system"` として載せられる。
+
+2026-12-23: Automatic では openai を外した。OpenAI の Chat Completions は、推論モデルにツール定義を付けると既定の `reasoning_effort` と衝突するとして HTTP 400 を返す (gpt-6.3-astra で確認。このモデルは `none` を受け付けない)。openai はツールなしの送信 (`iQueryOpenAIAPI` / PS1) になり、ツールを使えないのでディレクティブは本文がプロンプトに入る (`iDirectiveToolAccessQ` が False)。`True` にすると openai でも従来どおりループを回す。
 
 ### $ClaudeCloudToolLoopTools
 型: List, 初期値: {"sourcevault_directives", "sourcevault_directive_body"}
@@ -1334,7 +1369,11 @@ $ClaudeRuntimeAsyncExecution の判定に関わらず非同期実行を強制す
 
 ### $ClaudeSyntaxRepair
 型: Boolean, 初期値: True
-ランタイムブリッジが、パースできない ```mathematica``` 提案コードをそのままテキストのみに縮退させてノートブックに壊れたコードを貼り付ける代わりに、行ごとの括弧欠陥一覧を添えて修復ターンとしてモデルに送り返すかどうか。また、ロード済みコンテキストに存在せず System シンボルから編集距離1のヘッド (StringEndQ のようなタイポ) も承認ダイアログではなく修復ターンに回す。修復回数はランタイムの MaxValidationRepairs 予算に制限される。False で 2026-08-29 以前の挙動 (即テキスト縮退/承認ダイアログ) に戻す。
+ランタイムブリッジが、パースできない ```mathematica``` 提案コードをそのままテキストのみに縮退させてノートブックに壊れたコードを貼り付ける代わりに、行ごとの括弧欠陥一覧 (括弧の数が合っているときは、読めなくなる行と、`< |` のように割れた連想の括弧など) を添えて修復ターンとしてモデルに送り返すかどうか。また、ロード済みコンテキストに存在せず System シンボルから編集距離1のヘッド (StringEndQ のようなタイポ) も承認ダイアログではなく修復ターンに回す。修復回数はランタイムの MaxValidationRepairs 予算に制限され、使い切ったあとは従来どおりテキストとして終える (壊れたコードはノートブックに注記つきで残る)。False で 2026-08-29 以前の挙動 (即テキスト縮退/承認ダイアログ) に戻す。
+
+### $ClaudeBuiltinCallCheck
+型: Boolean, 初期値: True
+ClaudeEval (ランタイムブリッジ) が書いた式の、組み込み関数の使い方と実行結果を点検するかどうか。(1) 実行前に、式を評価せずに SyntaxInformation / Options と突き合わせ、存在しないオプション名・合わない引数の数・PlotLegends -> Placed -> Right のような規則の連なりがあれば、近いオプション名と書式を添えて修復ターンに回す (ReasonClass "BuiltinCallMismatch"。1 回の依頼で 2 回まで。同じ指摘が続くときはそのまま実行する。安全判定の Deny は置き換えない)。カーネルにも式の中にも定義の無い関数 (YearFraction・FiniteQ・ImportCSV など、関数らしい名前に限る) も、承認の画面を出す前に同じように差し戻す (修復の予算の最後の 1 回はこれにだけ使う)。(2) 実行後に、評価されずに残った描画の式・$Failed・データの無いグラフを見つけ、Quiet で隠されたものも含めたメッセージ名とともにモデルへ伝える (30 MB を超える結果は、長いデータの並びの中を見ずに浅い所だけを点検する)。グラフは線と点の数・座標の範囲の要約もモデルへ渡す。最後の結果に不備があれば 1 回だけ続きを許し、直らないまま終わったときはノートブックに知らせる。機密依存の結果では、結果から分かる内容を何も添えない。False で (1)(2) とも行わない。
 
 ### ClaudeBuildRuntimeAdapter[nb, opts]
 ノートブック nb 用のランタイムアダプター Association を構築する。ClaudeStartRuntime / ClaudeEvalViaRuntime で内部使用する。アダプターの "QueryProviderAsync" (と Provider 未指定時の "QueryProvider") に渡す context packet が "RawPrompt" -> String を持つときは、プロンプトを組み立てずにその文字列をそのまま送る (ClaudeOrchestrator の非同期起動が provider 別の起動処理だけを借りるための口。2026-11-06)。

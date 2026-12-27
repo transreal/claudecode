@@ -61,8 +61,10 @@ $ClaudeModelCapabilities::usage =
   "  \\\"openai\\\" (API\:3001\:8ab2\:91d1), \\\"lmstudio\\\" (\:30ed\:30fc\:30ab\:30eb\:3001\:8ab2\:91d1\:306a\:3057)\:3002";
 
 $ClaudeRoleDefaultModels::usage =
-  "$ClaudeRoleDefaultModels \:306f Role -> \:30e2\:30c7\:30eb\:540d \:306e\:30de\:30c3\:30d4\:30f3\:30b0\:3002\n" <>
-  "ClaudeOrchestrator \:304c worker spawn \:6642\:306b\:53c2\:7167\:3059\:308b\:60f3\:5b9a\:3002";
+  "$ClaudeRoleDefaultModels \:306f Role -> {provider, model} \:306e\:30de\:30c3\:30d4\:30f3\:30b0\:3002\n" <>
+  "Model \:3092\:6307\:5b9a\:3057\:306a\:3044\:3068\:304d\:3001ClaudeOrchestrator \:304c worker \:306e\:9001\:308a\:5148\:3092\:6c7a\:3081\:308b\:306e\:306b\:4f7f\:3046\:3002\n" <>
+  "\:30ed\:30fc\:30ab\:30eb\:306e {provider, model} \:306f\:3001$ClaudeModel \:304c\:30ed\:30fc\:30ab\:30eb\:306a\:3089\:305d\:306e\:30e2\:30c7\:30eb\:3001\:305d\:3046\:3067\:306a\:3051\:308c\:3070 $ClaudePrivateModel \:3067\:52d5\:304f\:3002\n" <>
+  "\:8868\:306e\:30e2\:30c7\:30eb\:3092\:305d\:306e\:307e\:307e\:4f7f\:308f\:305b\:308b\:306b\:306f {provider, model, url} \:3068 URL \:307e\:3067\:66f8\:304f\:3002";
 
 (* \[HorizontalLine] v0.1.9: role-aware skill / mode \[HorizontalLine] *)
 
@@ -851,6 +853,20 @@ $ClaudeModelCapabilities = <|
     "Provider"         -> "lmstudio",
     "Paid"             -> False
   |>,
+  (* 2026-12-27: Muse Glimmer 1.5. ContextWindow is the practical value for this
+     table (it sets the directive budget, 30%), not the native 1M; load the model
+     with at least this context length in LM Studio. How to call it (sampling,
+     reasoning strength, history) is in claudecode.wl ($ClaudeModelCallProfiles). *)
+  {"lmstudio", "muse-glimmer-1.5-30b"} -> <|
+    "DirectiveLevel"   -> "Standard",
+    "ContextWindow"    -> 131072,
+    "Class"            -> "Heavy-Local",
+    "DefaultMode"      -> "Summary",
+    "Strengths"        -> {"Code", "ToolUse", "Reasoning", "Multimodal", "Multilingual"},
+    "PreserveThinking" -> False,
+    "Provider"         -> "lmstudio",
+    "Paid"             -> False
+  |>,
   {"llamacpp", "qwen3.8-flash-next"} -> <|
     "DirectiveLevel"   -> "Standard",
     "ContextWindow"    -> 131072,
@@ -885,9 +901,9 @@ $ClaudeRoleDefaultModels = <|
   "Draft"             -> {"claudecode", "claude-opus-5"},
   "Reduce"            -> {"claudecode", "claude-opus-5"},
   "Commit"            -> {"claudecode", "claude-opus-5"},
-  "Explore"           -> {"lmstudio", "qwen3.6-27b"},
-  "Verify"            -> {"lmstudio", "qwen3.6-27b"},
-  "ConfidentialDraft" -> {"lmstudio", "qwen3.6-27b"}
+  "Explore"           -> {"lmstudio", "muse-glimmer-1.5-30b"},
+  "Verify"            -> {"lmstudio", "muse-glimmer-1.5-30b"},
+  "ConfidentialDraft" -> {"lmstudio", "muse-glimmer-1.5-30b"}
 |>;
 
 (* \:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550\:2550
@@ -980,6 +996,7 @@ iGuessProvider[name_String] :=
        "lm-studio"); the old spelling never matched, so every local model fell
        through to the conservative default (32K / Unknown). *)
     StringStartsQ[name, "qwen"],      "lmstudio",
+    StringStartsQ[name, "muse"],      "lmstudio",
     StringStartsQ[name, "gpt-oss"],   "lmstudio",      (* OSS \:7cfb: OpenAI \:3088\:308a\:512a\:5148 *)
     StringStartsQ[name, "glm"],       "zai",
     StringStartsQ[name, "kimi"],      "kimi",

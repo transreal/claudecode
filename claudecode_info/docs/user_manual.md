@@ -194,7 +194,7 @@ $ClaudeLocalToolLoopToolTimeoutSeconds = 60
 $ClaudeLocalToolLoopVerbose = Automatic
 
 (* クラウド API プロバイダ(openai/zai/kimi)にディレクティブ専用ツールループを与えるか
-   (デフォルト Automatic = SourceVault ロード時のみ有効)。
+   (デフォルト Automatic = SourceVault ロード時のみ有効。openai は True のときだけ)。
    詳細は「ディレクティブ強度制御(DirectiveLevel)」を参照 *)
 ClaudeCode`$ClaudeCloudToolLoop = Automatic
 ```
@@ -476,7 +476,7 @@ ShowClaudePalette[]
 |---|---|
 | **P:** | プロバイダを切り替えます。クリックするたびに `claudecode → chatgptcodex → anthropic → openai → zai → kimi → lmstudio → freetoken → llamacpp` の順で循環しますが、循環候補になるのは**登録簿 `$ClaudePaletteProviders` に登録したプロバイダだけ**です(既定は `claudecode` / `chatgptcodex` / `anthropic` / `openai` の 4 つ。詳細は「パレットの provider 登録簿」を参照)。ローカル provider を複数登録している場合でも、**このマシン自身を指す接続は `$ClaudeLocalLLMProvider` によるマシン別排他でさらに 1 つに絞られます**(詳細は「ローカル LLM エンジンのマシン別排他」を参照)。選択中のプロバイダ名がボタンラベルに表示されます。各プロバイダの特性は下表を参照してください。 |
 | **M:** | 選択中のプロバイダ内でモデルを切り替えます。クリックするたびに対応するモデル一覧を循環します。短縮名(例: Opus 5、Fable 5)で表示されます。`Automatic` は Codex CLI の既定モデルを使用します(chatgptcodex プロバイダの場合)。SourceVault のモデルレジストリがロードされている場合は、そこからモデル一覧が取得されます。特に `claudecode` / `anthropic` プロバイダの既定モデル(候補一覧の先頭に来るモデル)は、SourceVault がロードされていれば `ClaudeResolveModel` 経由で動的に解決されるため、SourceVault 側でモデルの世代が更新されてもパレット側のコード変更なしに追従します(SourceVault 未ロード時は静的な既定値 `claude-opus-5` にフォールバック)。`lmstudio` / `freetoken` / `llamacpp` プロバイダでは、それぞれのサーバーへの実問い合わせによる候補一覧が優先され、取得できない場合は SourceVault のカタログ、それも無ければ静的リストへ順にフォールバックします(`$ClaudeLMStudioPaletteLoadedOnly` 参照)。 |
-| **エフォート** | 標準モデル (**M:** の直下) の思考量です。`claudecode` では Low / Medium / High / Max で Think トリガーの強度を設定します(Low は思考なし、Medium は `think hard`、High は `think harder`、Max は `ultrathink`)。`lmstudio` を選んでいるときは **Off** が加わって Off / Low / Medium / High / Max の 5 段になり、LM Studio の `reasoning` パラメータに写ります。**Off = thinking 無効**です。Off のまま `claudecode` に戻した場合、CLI には `--effort` を渡さず Medium 相当で動きます。`freetoken`(2026-08-24 追加)でも同様に Off / Low / Medium / High / Max の 5 段になり、モデル別の推奨 Effort 表を lmstudio と共有した上で `reasoning_effort` パラメータとして送信されます(値が文字列型のときのみ送信され、Automatic 等は従来どおり送られません)。`llamacpp`(2026-08-29 追加)を選んでいるときだけは **Off がありません**(Low/Medium/High/Max の 4 段)。これは llama-server のサンプリング・thinking 設定がサーバー起動時に固定され、リクエスト単位で無効化できないためです。 |
+| **エフォート** | 標準モデル (**M:** の直下) の思考量です。`claudecode` では Low / Medium / High / Max で Think トリガーの強度を設定します(Low は思考なし、Medium は `think hard`、High は `think harder`、Max は `ultrathink`)。`lmstudio` を選んでいるときは **Off** が加わって Off / Low / Medium / High / Max の 5 段になり、LM Studio の `reasoning` パラメータに写ります。**Off = thinking 無効**です(思考を切れない Muse Glimmer では Off は出ません)。Off のまま `claudecode` に戻した場合、CLI には `--effort` を渡さず Medium 相当で動きます。`freetoken`(2026-08-24 追加)でも同様に Off / Low / Medium / High / Max の 5 段になり、モデル別の推奨 Effort 表を lmstudio と共有した上で `reasoning_effort` パラメータとして送信されます(値が文字列型のときのみ送信され、Automatic 等は従来どおり送られません)。`llamacpp`(2026-08-29 追加)を選んでいるときだけは **Off がありません**(Low/Medium/High/Max の 4 段)。これは llama-server のサンプリング・thinking 設定がサーバー起動時に固定され、リクエスト単位で無効化できないためです。 |
 | **E:**(秘密モデル枠内) | 秘密モデル `$ClaudePrivateModel` の思考量です。標準モデルのエフォートとは独立に保持され、Off / Low / Medium / High / Max を循環します。既定は Medium(thinking 有効)。 |
 | **課金API** | 禁止 / 許可 — `Fallback -> True/False` を制御します。「禁止」では Claude Code CLI または Codex CLI(課金なし扱い)のみ使用し、「許可」では CLI 利用不可時に Anthropic API・z.ai API 等へフォールバックします。 |
 
@@ -843,6 +843,40 @@ SystemCredential["lmstudio-http://127.0.0.1:1234"] = "your-lm-studio-api-key";
 
 LM Studio 経由のリクエストでは、送信するモデルごとにあらかじめ用意された推奨 temperature が自動的に付与されるようになりました。値が数値のときのみリクエスト本文に `"temperature"` キーとして含まれ、`Automatic` / `None` の場合は従来どおり temperature パラメータ自体を送信しません。この推奨値は Claude Code CLI 以外の従来経路(zai / kimi / openai 等の OpenAI 互換経路)でも尊重されます。
 
+#### モデルごとの呼び出し方の違いと Muse Glimmer(2026-12-27)
+
+ローカル LLM は、同じ API でもモデルごとに流儀が違います(推奨のサンプリング値、思考の深さの伝え方、前の往復の思考を履歴に残してよいか)。ClaudeCode はこの違いを「呼び出しプロファイル」の表にまとめ、`ClaudeEval` などが LLM に送る直前に当てます。使う側の操作は変わりません。いま何が送られるかは、次の式で確かめられます。
+
+```mathematica
+ClaudeModelCallProfile["muse-glimmer-1.5-30b"]
+```
+
+**Muse Glimmer 1.5** では、パレットの Effort が次のように効きます。
+
+| Effort | 思考の強さ | 使いどころ |
+|---|---|---|
+| Low | 8 | 短い質問、検索してまとめるだけの依頼 |
+| Medium(既定) | 32 | ふだんの `ClaudeEval` |
+| High | 256 | 込み入ったコード、手順の多い依頼(公式がコードに勧める段。毎秒 7〜8 トークンの PC では 1 回に 5 分以上かかることがあります) |
+| Max | 512 | 時間をかけてよい難問 |
+
+このモデルは思考を完全には切れないため、Effort に Off は出ません。
+
+LM Studio 側の設定の目安は次のとおりです。
+
+- **LM Studio は 0.4.32 以降**に更新します(Glimmer の発言の解析が直っています)。
+- **コンテキスト長**は 131072 程度まで伸ばせます。このモデルは大半の層が直近 2,048 トークンだけを見るため、伸ばしてもメモリの増え方は小さく済みます。
+- **速さは量子化の大きさでほぼ決まります**。1 語を作るたびにモデル全体をメモリから読むためです。30GB の Q6 で毎秒 7〜8 トークンの PC なら、16GB 前後の Q4 でおよそ 2 倍が見込めます(Q4 は未測定。答えの質は少し下がります)。同時に送った依頼はまとめて計算されるので、4 件を並べたときの合計は 1 件のときの約 3 倍でした(Q6 で測定)。Max Concurrent は 4 のままで構いません。
+- **K/V キャッシュの量子化はしない**、Flash Attention はオン、Context Checkpoints は既定(32)のままにします。
+- サンプリング値と思考の深さは ClaudeCode が送るので、LM Studio の画面で合わせる必要はありません。
+- モデル設定の画面に出る「Jinja テンプレートの解析に失敗しました」は、画面側の検査がこのテンプレートの書き方に対応していないだけで、推論には影響しません。
+
+値を変えたいときは、変える項目だけを書きます。
+
+```mathematica
+$ClaudeModelCallProfiles["*muse-glimmer*"] = <|"Effort" -> <|"Default" -> "high"|>|>
+```
+
 ### ChatGPT Codex の直接使用
 
 `$ClaudeModel` を `{"chatgptcodex", Automatic}` に設定することで、Claude Code CLI の代わりに OpenAI の ChatGPT Codex CLI を provider として使用できます。
@@ -997,7 +1031,7 @@ ClaudeEffectiveDirectiveLevel[]
 
 openai / zai / kimi のような課金 API 経由のクラウドプロバイダには、SourceVault のデータ系ツール(メール本文・セッションログ・ノートブックセル等、機密性を伴うもの)は意図的に一切公開されません。しかし CLAUDE.md / rules / skills などのディレクティブ本体は設計上 PrivacyLevel 0.0(公開可能)であり、Claude Code CLI・Codex(AGENTS.md)・LM Studio(`mcp/sourcevault` integration)には既に渡っています。DirectiveLevel `"Minimal"` のモデルにガードレール系ルールを「名前だけ」渡す設計と対になる形で、この非対称を埋めるため、2026-09-08 の改訂でクラウド API プロバイダにも同じクライアント側ツールループが、ディレクティブ専用ツールのみに絞ったアローリストで有効になりました。
 
-- **`$ClaudeCloudToolLoop`**(既定 `Automatic`): `Automatic` は SourceVault ロード時のみ有効。`True` で常時有効、`False` で常時無効。
+- **`$ClaudeCloudToolLoop`**(既定 `Automatic`): `Automatic` は SourceVault ロード時のみ有効で、openai には使いません(2026-12-23。OpenAI の Chat Completions が推論モデルへのツール付きの依頼を HTTP 400 で拒否するため。openai はツールなしで送り、ディレクティブは本文をプロンプトに入れます)。`True` で常時有効(openai も)、`False` で常時無効。
 - **`$ClaudeCloudToolLoopTools`**(既定 `{"sourcevault_directives", "sourcevault_directive_body"}`、いずれも PrivacyLevel 0.0): クラウドモデルが呼び出せる SourceVault MCP ツール名のアローリストです。このアローリストはツール定義(スキーマ)段階だけでなく実行時(`iExecSourceVaultToolCall`)にも強制されるため、モデルがスキーマ外のツール名を偽って呼び出そうとしても実行されません。SourceVault のデータ系ツールはこの経路には決して含まれません。
 
 ```mathematica
