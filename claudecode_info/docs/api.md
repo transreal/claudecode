@@ -393,7 +393,7 @@ LM Studio MCP (integrations) 有効時にプロンプト先頭に前置するツ
 
 ### $ClaudeLMStudioPaletteLoadedOnly
 型: Boolean, 初期値: True
-パレットの LM Studio モデル選択の情報源。True: メモリにロード済み (state=="loaded") のモデルのみ提示。False: ダウンロード済みの chat 対応モデル全体を提示。LM Studio に到達不可の場合は SourceVault カタログ/静的リストにフォールバック。
+パレットの LM Studio モデル選択の情報源。True: メモリにロード済み (state=="loaded") のモデルのみ提示。False: ダウンロード済みの chat 対応モデル全体を提示 (embedding は除く)。どちらも GET /api/v1/models で LM Studio に問い合わせる。LM Studio に到達不可の場合、SourceVault カタログは使わない (削除済みや embedding のモデルまで並ぶため)。このカーネルで最後に取れた一覧、無ければ $ClaudePrivateModel / $ClaudeModel に設定された lmstudio のモデル名、それも無ければ静的リストの先頭 1 つだけを提示する。失敗の理由 (InternetOff・HTTP401・HTTP エラー・BadResponse・応答なし) はモデル名ボタンのツールチップと ↻ ボタンのツールチップに出し、↻ ボタンは橙色になる。
 
 ## ローカル LLM プロバイダー排他指定
 マシン自身 (localhost / 自機 IP) で動かすローカル LLM エンジンを 1 つに絞り、意図しないローカル推論サーバーへの誤送信を防ぐ仕組み (2026-09-08)。対象は「自機の localhost を指す接続」のみ。指定外のローカル provider でも、接続先が LAN 上の別機 (例: 192.168.x.x の llama-server) なら従来どおり使える (可否は URL と NBAccess の信頼判定に従う)。クラウド provider (claudecode/anthropic/openai/zai/kimi) は対象外。接続先の判定は URL のホスト部 (localhost / 127.* / ::1 / $MachineAddresses / $MachineName)。
@@ -561,7 +561,7 @@ LLM に WL コードを生成させてノートブックに評価セルとして
 Options: Fallback -> False, AutoEvaluate -> True, StartTime -> Now, WebFetch -> Automatic (Claude がタスクを分析し必要なら自動 Web 検索), WebSearch -> True, RepeatInterval -> None, Model -> Automatic, PrivacySpec -> Automatic, AutoPrivate -> False, Timeout -> Automatic, ReferenceText -> None, OutputMode -> Automatic
 
 ### ContinueEval[task, opts]
-直前の ClaudeEval のコンテキストを引き継いで評価を継続する。ClaudeEval が生成したコード内で使用する。既定の instruction は「エラーを修正してください」。
+直前の ClaudeEval のコンテキストを引き継いで評価を継続する。ClaudeEval が生成したコード内で使用する。既定の instruction は「エラーを修正してください」。続きの依頼もそれを書いたセルの PL で送り先を決める。前の runtime は、今回の送り先に PL が収まるかに関係なく、runtime を始めたときのモデルがその PL を受けられる場合だけ続ける。受けられない場合 (控えが無いときも) は続けずに新しく始める。続ける直前にもう一度同じ確認をする。続けるときの記録・表示のモデルは、始めたときのモデルになる。
 → Null
 Options: Fallback -> False, AutoEvaluate -> True, StartTime -> Now, WebFetch -> Automatic, WebSearch -> True, Model -> Automatic, PrivacySpec -> Automatic, AutoPrivate -> False, Timeout -> Automatic
 
@@ -1373,12 +1373,13 @@ $ClaudeRuntimeAsyncExecution の判定に関わらず非同期実行を強制す
 
 ### $ClaudeBuiltinCallCheck
 型: Boolean, 初期値: True
-ClaudeEval (ランタイムブリッジ) が書いた式の、組み込み関数の使い方と実行結果を点検するかどうか。(1) 実行前に、式を評価せずに SyntaxInformation / Options と突き合わせ、存在しないオプション名・合わない引数の数・PlotLegends -> Placed -> Right のような規則の連なりがあれば、近いオプション名と書式を添えて修復ターンに回す (ReasonClass "BuiltinCallMismatch"。1 回の依頼で 2 回まで。同じ指摘が続くときはそのまま実行する。安全判定の Deny は置き換えない)。カーネルにも式の中にも定義の無い関数 (YearFraction・FiniteQ・ImportCSV など、関数らしい名前に限る) も、承認の画面を出す前に同じように差し戻す (修復の予算の最後の 1 回はこれにだけ使う)。(2) 実行後に、評価されずに残った描画の式・$Failed・データの無いグラフを見つけ、Quiet で隠されたものも含めたメッセージ名とともにモデルへ伝える (30 MB を超える結果は、長いデータの並びの中を見ずに浅い所だけを点検する)。グラフは線と点の数・座標の範囲の要約もモデルへ渡す。最後の結果に不備があれば 1 回だけ続きを許し、直らないまま終わったときはノートブックに知らせる。機密依存の結果では、結果から分かる内容を何も添えない。False で (1)(2) とも行わない。
+ClaudeEval (ランタイムブリッジ) が書いた式の、組み込み関数の使い方と実行結果を点検するかどうか。(1) 実行前に、式を評価せずに SyntaxInformation / Options と突き合わせ、存在しないオプション名・合わない引数の数・PlotLegends -> Placed -> Right のような規則の連なりがあれば、近いオプション名と書式を添えて修復ターンに回す (ReasonClass "BuiltinCallMismatch"。1 回の依頼で 2 回まで。同じ指摘が続くときはそのまま実行する。安全判定の Deny は置き換えない)。カーネルにも式の中にも定義の無い関数 (YearFraction・FiniteQ・ImportCSV など、関数らしい名前と、よく作られる Year・Month・Day・Hour・Minute・Percentage・Second・Third に限る) も、承認の画面を出す前に同じように差し戻す (修復の予算の最後の 1 回はこれにだけ使う)。引数は合っていても書き方の誤りで必ず失敗する形も、直し方を添えて同じように差し戻す: & の付け忘れ (`Map[#["a"], v]`)、Module・Block・With・DynamicModule の変数の並びの誤り (名前か `名前 = 値` でない項目、同じ名前が 2 回、With の値なし)、Module・Block の本体の ; を , と書いたもの。引用 (Hold など)・パターン・Function や Slot を値として扱うプログラムは見ない。予算が尽きて実行したときは、結果の注記の先頭に原因として書く (2026-12-28)。(2) 実行後に、評価されずに残った描画の式・$Failed・データの無いグラフを見つけ、Quiet で隠されたものも含めたメッセージ名とともにモデルへ伝える (30 MB を超える結果は、長いデータの並びの中を見ずに浅い所だけを点検する)。グラフは線と点の数・座標の範囲の要約もモデルへ渡す。最後の結果に不備があれば 1 回だけ続きを許し、直らないまま終わったときはノートブックに知らせる。結果に不備が見えないときも、プログラムの関数が出したメッセージ (プログラム自身が Quiet で隠したものは除く) の名前を [Messages] としてモデルに伝える (不備とは数えない)。機密依存の結果では、結果から分かる内容を何も添えない。(3) 式を一度実行したあとに「まず…を確認します」のように次の手順を予告するだけでコードの無い回答が来たら、完了とせずにプログラムを書くよう頼む (MaxFormatRetries の回数まで。頼んでも書かなければ従来どおり完了)。最後のプログラムを差し戻したあとや、結果に「データが取れていない」と注記したあとは、動詞を選ばず「～します」で終わる文を予告とみなす。(4) モデルが記憶から書いた数値の点検: プログラムの表・リスト・連想・CSV の文字列に、依頼にもそれまでの結果にも出てこない数値 (有効数字 3 桁以上。年・日付・等差数列・2 の累乗は除く) が並んでいれば、実行も承認の問い合わせもせずに 1 回だけ差し戻す (ReasonClass "TypedNumbers")。条件は、この依頼でデータを取りに行く関数 (FinancialData・Import など) を使ったあとなら 6 個以上、使っていなければ 10 個以上で小数が 3 個以上。モデルが同じプログラムを出し直せば実行し、修復の予算が残っていなければ実行して結果の先頭に [Typed values] と注記する。どちらも、書き込まれた数値が残ったまま終われば、個数と例をノートブックに知らせる (機密依存の結果では例を書かない)。依頼がサンプル・ダミー・乱数などを求めているとき、画像などを渡したときは見ない。値は桁の並びで比べ、桁区切り・位取り・丸めの違いは同じ値とみなす。データの関数を使ったプログラムが「取得できない」「Missing」と書いているときは [Data check] として、関数がメッセージを出したかどうかをモデルに伝える。False で (1)～(4) のどれも行わない。
 
 ### ClaudeBuildRuntimeAdapter[nb, opts]
 ノートブック nb 用のランタイムアダプター Association を構築する。ClaudeStartRuntime / ClaudeEvalViaRuntime で内部使用する。アダプターの "QueryProviderAsync" (と Provider 未指定時の "QueryProvider") に渡す context packet が "RawPrompt" -> String を持つときは、プロンプトを組み立てずにその文字列をそのまま送る (ClaudeOrchestrator の非同期起動が provider 別の起動処理だけを借りるための口。2026-11-06)。
 → Association
 Options: "AccessLevel" -> 0.5, "Secrets" -> {}, "MaxContinuations" -> 3, "SyncProvider" -> True, "Provider" -> Automatic, "Fallback" -> False, "Model" -> Automatic, "Timeout" -> Automatic ($ClaudeTimeout に解決), "ExecutionTimeoutSeconds" -> 30 (NBExecuteHeldExpr の TimeConstraint 既定値。adapter の "DefaultTimeoutSeconds" キーに保持。LLM proposal に ExpectedSeconds があればそちらを優先。優先順: proposal["ExpectedSeconds"] > adapter["DefaultTimeoutSeconds"] > 30)
+提案コードの中の `Print` は承認なしで動く。出力はセルに直接書かれず、プログラムの値の前に並べて 1 つの結果になる (`Column[{出力 1, 出力 2, 値}]`)。ノートブックの表示・機密の印・モデルへの受け渡しも結果と同じ扱い。元の値だけは実行結果の "ReturnedValue" にある (2026-12-28)。
 
 ### ClaudeStartRuntime[nb, input, opts]
 ノートブック nb 上でランタイムを起動し input で最初のターンを実行する。
